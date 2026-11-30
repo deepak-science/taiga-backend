@@ -10,13 +10,14 @@ Multiple accounts exist only so more than one person can use the same deployment
 This file holds only what's left. What's been built, with the design notes and the looks at the data behind it, is in [docs/roadmap-archive.md](docs/roadmap-archive.md).
 Milestones keep their numbers in both files, so "M13" means the same milestone in either.
 
-**Done in full:** M1 (OIDC sign-in), M3 (deploy), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
+**Done in full:** M1 (OIDC sign-in), M3 (deploy), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
 
 ---
 
 ## M2 — Upload hygiene
 
-- [ ] Frontend and `taco`: say "already uploaded" on a `200` re-upload, offer a backfill action, and list files that failed to parse.
+- [ ] `taco`: say "already uploaded" on a `200` re-upload, and list and retry the files that failed to parse.
+- [ ] Not handled in the frontend: **stale refreshes** of the list of files with no workout and of the workout list. A refresh that answers after a newer one (an upload batch ending while a retry's refresh is still waiting on the server) puts its older answer over the newer one, until the next refresh or reload. Reads or deletes made on the page can't come back that way (they're filtered out); only an otherwise stale list can. A sequence number per refresh, with all but the latest dropped, would close it. Left on Copilot's review as not worth more passes for now.
 
 ## M4 — Cleanup
 
@@ -95,7 +96,7 @@ The three looks at the data behind stretches and walking breaks are in the archi
 - [ ] **Walking per workout outside the series:** no break count or run-only pace in the workout list.
 - [ ] **Places walked versus run.** Across runs, the same ground walked again and again is a pattern: a hill that's always walked, a warm-up block. Bin the ground into cells along the tracks and compare how often each is walked or run, drawn on a map. Those places are also candidate stretches, found without drawing them; so are the shared pieces of overlapping routes.
 - [ ] **Suggested stretches**: the candidates of the second look (shared pieces of routes, climbs) offered for naming. Not built; they repeat each other too much yet.
-- [ ] **Frontend:** stretches and walking breaks on the workout page itself, cadence as a line on its graph, and picking a range by dragging on the graph, which still zooms.
+- [ ] **Frontend:** picking a range by dragging on the graph, which still zooms.
 - [ ] A stretch's line drawn on the route's map, which needs its points in the route's answer.
 - [ ] **Sparse GPS** (from review of the first pass). Matching goes point by point, so it needs fixes close together: a straight track matches itself with fixes up to 40m apart and fails at 60m. Two causes, one weakness:
   - a record may only advance 80m along the stretch (the guard against jumping to a later part of a stretch that doubles back), so fixes further apart than that fall behind and drop off it;
@@ -115,7 +116,6 @@ The three looks at the data behind stretches and walking breaks are in the archi
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
 - [ ] **Showing it**: as an optional column in the list and `taco workouts`; a wind arrow on the map, since direction only means something against the route. The arrow takes the mean speed and the mean direction as a vector, and shows how steady the wind was (steadiness, or constancy: the vector mean speed over the plain mean speed, 1 for a wind that held and near 0 for one that swung round) by how wide it fans, so a wind that turned from north to south doesn't read as calm or as one direction.
-  - [ ] **Fields and values, not a sentence** (feedback 2026-11-21). The workout page's line reads as prose and has to be parsed by eye. Show the reading as labelled figures instead, the way the rest of the summary is laid out: temperature, dew point, humidity, wind (speed and direction), cloud cover and precipitation each under its own heading, start and end side by side where they differ, and the source named.
 - [ ] **Using it**, which is the point:
   - Filter and group by conditions: best 5k above 25°C, this route on cold days.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.
@@ -138,12 +138,11 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 - [ ] **Disabling an account, and registration at runtime:** both need state the token check doesn't read yet. Deleting an account and everything it owns is its own piece of work: files are shared by hash.
 - [ ] **Replacing the deployment's registration with COROS.**
 - [ ] **Why files failed to parse,** as counts by reason. By user is done; the reason isn't stored yet.
-- [ ] **Frontend `#/admin`**, shown only to admins: accounts, jobs (with a reprocess action and dead jobs), sources and the deployment page.
 - [ ] **`taco admin ...`** for the same calls, so the runbook's `kubectl exec` lines go away.
 
 ## M19 — Export, import and backups
 
-- [ ] `taco import`, and the frontend proxy's body limit and read timeout for `/api/import`.
+- [ ] `taco import`.
 
 ### Before an upgrade
 

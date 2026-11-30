@@ -74,6 +74,7 @@ Open work is in [ROADMAP.md](../ROADMAP.md); milestones keep their numbers in bo
 - [x] Don't leave orphan `activity_file` rows when parsing fails (or expose them so they can be retried or deleted). Exposed via `GET /activity_files?without_workout=true`; kept rather than deleted so multi-sport files can be processed once supported.
 - [x] Deduplicate uploads: the same file (same content hash, already computed) for the same user returns the existing workout instead of creating a second one.
 - [x] Backfill segments for workouts created before `workout_segments` existed. (First as `POST /segments/recompute`; M5 replaced it with reprocessing, which backfills on its own.)
+- [x] Frontend (taiga-frontend#43): a re-upload whose workout is already there says "already uploaded", and an unreadable file says why (the 422's reason). Under the upload form, folded away, are the files with no workout, each with "Try again" (and "Try them all again", the backfill), "Download" and "Delete". The reason a file failed isn't stored, so reading it again is how to see it.
 
 ## M3 — Deploy
 
@@ -114,6 +115,7 @@ The FIT file is the source of truth; everything taiga computes from it (summary,
   - Leases (5 min) so a crashed worker's job is claimed again; exponential backoff from 30s; dead after 5 attempts, or at once for errors a retry can't fix.
   - On boot the worker queues `process_workout` for every stale workout. `POST /workouts/reprocess` queues all of a user's; `GET /jobs`, `POST /jobs/{id}/retry` to watch and retry.
 - [x] Standard distances gained `3k` and `2mi`; existing workouts pick them up through the above.
+- [x] Client side: a reprocess action and dead jobs, as part of the admin panel (M18; taiga-frontend#35): Reprocess per account or for every account, and the jobs across accounts, dead ones first, with Retry and Drop.
 
 **Deferred:**
 - **Async uploads.** Parsing takes milliseconds, so `202` plus polling in both clients isn't worth it yet. Uploads that genuinely run in the background arrive with M8's `sync_source` jobs.
@@ -286,6 +288,7 @@ This began as exploration; the three looks at the data below are what the first 
 - [x] **Within a route, or across them?** Across: a stretch is defined by its ground and matched against every tracked run of the sport (see the first look below; one stretch drew its 78 passes from six routes and eight runs on no route). A run can pass a stretch more than once (laps, out-and-back the same way), so an effort is a pass, not a workout.
 - [x] **Walking breaks.** Cadence is read from the file and kept as a series column, and a run's series carries `walking`: the warm-up before the first steady running, the cool-down after the last, and the breaks between. By cadence where the file has it, else by the run's own two speed modes, else absent (see the third look). An effort carries the share of it walked, null where that can't be told.
 - [x] **Frontend, first part** (taiga-frontend#21): "Save a stretch" on a workout's graph (a name and a from and to in miles, filled in from the split or best effort selected, shown on the graph and map as they change), a stretches list, and a stretch page with its line on the map, its efforts, and time over the date coloured by walked share.
+  - [x] Stretches on the workout page (taiga-frontend#31, below), cadence as a line on its graph (in the legend, from taiga-frontend#30), and the run's walking (taiga-frontend#45): its breaks, warm-up and cool-down shaded behind the graph's lines under a "Walking" toggle whose tooltip sums them up, and named when hovering the map.
 - [x] **Stretches where the runs are** (feedback 2026-11-21). A stretch had its own page, but nothing showed it from the run or the route it's part of.
   - On the workout page: the passes `GET /workouts/{id}/stretches` lists, as rows above the best efforts and as outlined lanes under the graph, each highlighting its piece of the map and graph the way a split does, with its time against the stretch's best and where it stands among every effort (`best_seconds`, `rank`, `effort_count`).
   - On the route page: the stretches its runs pass (`GET /routes/{id}/stretches`), in the order the route comes to them, with how many of the route's runs made each one and the runs that missed.
@@ -428,6 +431,7 @@ The backend half is built (`docs/weather.md`): the lookups, the rows and `GET /w
 - [x] **What leaves the server.** Each lookup tells a third party where and when the user ran. Round the coordinates first (0.1° is about 10km, finer than the weather model's own grid), send the days and not the time, and say in the docs that turning weather on does this.
 - [x] **Showing it, first pass**:
   - [x] First pass (taiga-frontend#28): a Weather row in the workout page's summary, the start and end conditions written out as one line of text.
+  - [x] **Fields and values, not a sentence** (feedback 2026-11-21; taiga-frontend#42, in the card under the dashboard beside what the file states, with start and end side by side where they differ by more than 1.5°C, 5 points or 2 mph). The line read as prose and had to be parsed by eye, so the reading is labelled figures now, the way the rest of the summary is laid out: temperature, dew point, humidity, wind (speed and direction), cloud cover and precipitation each under its own heading, start and end side by side where they differ, and the source named.
 ### First look (2026-11-20)
 
 Is a model close enough to what it was like on the ground? Open-Meteo's archive against two stations (through Meteostat's hourly files, its forecast-filled values dropped) at the start hours of the 627 workouts in the one 0.1° cell most of them start in, 2016 to 2026. Throwaway code, not in the repo.
@@ -523,6 +527,7 @@ One COROS PACE 4 run's FIT file, and one call each to COROS's activity detail, f
 
 ### The screens
 
+- [x] **Frontend `#/admin`** (taiga-frontend#35), shown only to admins: accounts, jobs, sources and the deployment page above. This is the "Admin panel" that M5's client-side item waited on.
 - [x] The figures on these pages and the ones M17 exports should come from the same queries, so Grafana and the admin page never disagree.
 
 ## M19 — Export, import and backups
@@ -553,6 +558,8 @@ The files are the source of truth, and the rest of a workout (summary, segments,
 - [x] **Export:** `GET /export` streams the signed-in user's archive (`docs/backup.md`), `?fetched=false` without weather and COROS's figures.
   - [x] `taco export > taiga.tar`, or `-o taiga.tar` (taiga-cliclient#46).
 - [x] **Import:** `POST /import` streams a user's export into the signed-in account (`docs/backup.md`), with a 2GB limit of its own. It's idempotent: files dedupe by hash as uploads do, state is matched by file hash, and hand-entered workouts by start time, sport, distance and duration. Workouts are made in the request, as a restore makes them, and route detection is queued.
+  - [x] The frontend proxy's body limit and read timeout for `/api/import` (taiga-frontend#34).
+  - [x] On the account page (taiga-frontend#44): "Download a backup" (optionally without weather and COROS's figures) and "Import a backup into this account", which says what the import did.
 - [x] Conflicts: the archive wins over what the user set (corrections, route names and placements, stretch points, file timestamps), what only accumulates is merged, and nothing only the account has is removed.
 
 ### The whole deployment
