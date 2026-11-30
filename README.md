@@ -1,6 +1,6 @@
 # taiga-backend
 
-The API behind taiga, for seeing and comparing runs: upload FIT files, and it derives workouts, fastest segments at standard distances, and per-record series (pace, elevation, heart rate, GPS) for the [browser frontend](https://github.com/dmallubhotla/taiga-frontend) and the `taco` CLI.
+The API behind taiga, for seeing and comparing runs: upload FIT files, and it derives workouts, fastest segments at standard distances, and per-record series (pace, elevation, heart rate, GPS) for the [browser frontend](https://github.com/deepak-science/taiga-frontend) and the `taco` CLI.
 
 Go with chi, sqlc and golang-migrate; PostgreSQL in production, SQLite in development.
 
