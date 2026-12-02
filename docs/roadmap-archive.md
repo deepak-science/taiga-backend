@@ -484,6 +484,7 @@ One COROS PACE 4 run's FIT file, and one call each to COROS's activity detail, f
   - The reply is prose again, read by label with a test file for the wording. What can't be read is said on the connection (`last_error`) without failing the sync: a dead job would stop the activities coming in for the sake of figures that are extra.
   - Kept in metres and seconds with the reply whole beside them, so a line not read today can be read later.
 - [x] **COROS's figures for runs from before the connection.** Their files were uploaded by hand and no sync has matched them. The list reaches back years and costs no file requests: each sync walks it back a few months, ties each activity to the workout with its start, and the figures step asks for its details.
+  - It picks out COROS's files by `source`, lowercased, since one with no product name is called "Coros" and PostgreSQL's `LIKE` is case-sensitive (Copilot on #113); migration 26 indexes `source_activities` by file for its check that a workout isn't tied yet.
 - [x] **Frontend:** the new summary figures and laps on the workout page, the new columns as lines on its graph, and COROS's figures where it has them.
 
 ## M17 — Metrics, for Grafana

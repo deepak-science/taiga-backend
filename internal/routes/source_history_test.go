@@ -197,3 +197,20 @@ func TestListsCutShortCountTowardsASyncsShare(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 12, lists)
 }
+
+// A COROS file with no product name is called "Coros", which a case-sensitive match (PostgreSQL's LIKE) would skip.
+func TestAnOldRunFromACOROSFileWithNoProductNameIsFound(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	_, activity := a.old(1, 100*24*time.Hour)
+	file := testsupport.EncodeFITDevice(t, activity.Start, []testsupport.Split{{Meters: 1000, Seconds: 300}}, typedef.ManufacturerCoros, 0, "")
+	activity.File = file
+	a.fake.Add(activity)
+	_, id := alice.uploadWorkout(file)
+
+	a.connect(alice)
+	a.sync()
+
+	status, _ := alice.corosFigures(id)
+	assert.Equal(t, http.StatusOK, status)
+}

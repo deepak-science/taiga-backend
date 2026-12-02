@@ -22,8 +22,8 @@ const (
 	sourceHistoryWorkouts = 5000
 )
 
-// sourceRecorders is what the files a source's devices record call themselves (workouts.source), as a LIKE pattern: only those can be the source's activities.
-var sourceRecorders = map[string]string{coros.Kind: "COROS%"}
+// sourceRecorders is what the files a source's devices record call themselves (workouts.source), as a lowercase LIKE pattern matched against the lowercased source, since a COROS file with no product name is "Coros" and PostgreSQL's LIKE is case-sensitive: only those can be the source's activities.
+var sourceRecorders = map[string]string{coros.Kind: "coros%"}
 
 // matchSourceHistory ties workouts the user uploaded by hand to the source's activities, by their starts, so the source's own figures can be asked for them; no file is fetched.
 // It takes the newest workout not yet looked for, lists the source's month up to it, and ties or marks every workout in that month, so each sync works further back and a workout uploaded later is found too.

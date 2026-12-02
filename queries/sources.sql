@@ -378,7 +378,7 @@ WHERE
   AND workouts.activity_file_id IS NOT NULL
   AND workouts.start_time IS NOT NULL
   AND workouts.start_time >= sqlc.arg(since)
-  AND workouts.source LIKE sqlc.arg(source_like)
+  AND lower(workouts.source) LIKE sqlc.arg(source_like)
   AND NOT EXISTS (
     SELECT
       1
