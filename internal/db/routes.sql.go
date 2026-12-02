@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addRouteLink = `-- name: AddRouteLink :exec
+INSERT INTO
+  route_links (route_id, linked_route_id, user_id)
+VALUES
+  ($1, $2, $3)
+`
+
+type AddRouteLinkParams struct {
+	RouteID       int32 `json:"route_id"`
+	LinkedRouteID int32 `json:"linked_route_id"`
+	UserID        int32 `json:"user_id"`
+}
+
+func (q *Queries) AddRouteLink(ctx context.Context, arg *AddRouteLinkParams) error {
+	_, err := q.db.Exec(ctx, addRouteLink, arg.RouteID, arg.LinkedRouteID, arg.UserID)
+	return err
+}
+
 const addWorkoutRoute = `-- name: AddWorkoutRoute :exec
 INSERT INTO
   workout_routes (workout_id, route_id, user_id)
@@ -109,6 +127,17 @@ type DeleteRouteParams struct {
 
 func (q *Queries) DeleteRoute(ctx context.Context, arg *DeleteRouteParams) error {
 	_, err := q.db.Exec(ctx, deleteRoute, arg.ID, arg.UserID)
+	return err
+}
+
+const deleteRouteLinksByUser = `-- name: DeleteRouteLinksByUser :exec
+DELETE FROM route_links
+WHERE
+  user_id = $1
+`
+
+func (q *Queries) DeleteRouteLinksByUser(ctx context.Context, userID int32) error {
+	_, err := q.db.Exec(ctx, deleteRouteLinksByUser, userID)
 	return err
 }
 
@@ -392,6 +421,43 @@ func (q *Queries) ListJitteryTracksByUser(ctx context.Context, arg *ListJitteryT
 			return nil, err
 		}
 		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLinkedRouteIDs = `-- name: ListLinkedRouteIDs :many
+SELECT
+  linked_route_id
+FROM
+  route_links
+WHERE
+  route_id = $1
+  AND user_id = $2
+ORDER BY
+  linked_route_id
+`
+
+type ListLinkedRouteIDsParams struct {
+	RouteID int32 `json:"route_id"`
+	UserID  int32 `json:"user_id"`
+}
+
+func (q *Queries) ListLinkedRouteIDs(ctx context.Context, arg *ListLinkedRouteIDsParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listLinkedRouteIDs, arg.RouteID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var linked_route_id int32
+		if err := rows.Scan(&linked_route_id); err != nil {
+			return nil, err
+		}
+		items = append(items, linked_route_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

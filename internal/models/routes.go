@@ -47,6 +47,8 @@ type RouteDetail struct {
 	MovedWorkoutIDs []int32 `json:"moved_workout_ids"`
 	// MergedWorkoutIDs are the runs here through a merge.
 	MergedWorkoutIDs []int32 `json:"merged_workout_ids"`
+	// LinkedRoutes are routes of other sports over the same ground (a loop both walked and run), most runs first, with figures over the same window.
+	LinkedRoutes []*RouteSummary `json:"linked_routes"`
 }
 
 // summarize takes the sport and distance from the representative run, wherever it falls, and the figures from the runs starting in the window.
@@ -138,7 +140,7 @@ func (m *storeModel) Route(ctx context.Context, id int32, window Window, userTok
 	}
 	detail := &RouteDetail{
 		RouteSummary: *summarize(route, runs[id], window), Workouts: []*Workout{}, Track: [][2]float64{},
-		MovedWorkoutIDs: []int32{}, MergedWorkoutIDs: []int32{},
+		MovedWorkoutIDs: []int32{}, MergedWorkoutIDs: []int32{}, LinkedRoutes: []*RouteSummary{},
 	}
 	onRoute := make(map[int32]bool, len(runs[id]))
 	for _, w := range runs[id] {
@@ -161,6 +163,22 @@ func (m *storeModel) Route(ctx context.Context, id int32, window Window, userTok
 			detail.MovedWorkoutIDs = append(detail.MovedWorkoutIDs, o.WorkoutID)
 		}
 	}
+	linked, err := q.ListLinkedRouteIDs(ctx, &db.ListLinkedRouteIDsParams{RouteID: id, UserID: userToken.ID})
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range linked {
+		other, err := q.GetRoute(ctx, &db.GetRouteParams{ID: l, UserID: userToken.ID})
+		// A regrouping between the two reads can delete it.
+		if IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		detail.LinkedRoutes = append(detail.LinkedRoutes, summarize(other, runs[l], window))
+	}
+	slices.SortStableFunc(detail.LinkedRoutes, func(a, b *RouteSummary) int { return cmp.Compare(b.RunCount, a.RunCount) })
 	if route.RepresentativeWorkoutID != nil {
 		raw, err := q.GetWorkoutTrack(ctx, &db.GetWorkoutTrackParams{WorkoutID: *route.RepresentativeWorkoutID, UserID: userToken.ID})
 		if err != nil && !IsNotFound(err) {
@@ -440,14 +458,14 @@ func detectRoutes(ctx context.Context, q db.Querier, userID int32, unmerge int32
 	if err := q.DeleteWorkoutRoutesByUser(ctx, userID); err != nil {
 		return err
 	}
-	var placeable []workouts.JitterRoute
+	var tracked []workouts.RouteTrack
 	for _, routeID := range order {
 		b := built[routeID]
 		rep := b.members[0]
 		if len(b.core) > 0 {
 			rep = workouts.Medoid(tracks, b.core)
 		}
-		placeable = append(placeable, workouts.JitterRoute{ID: routeID, Sport: rows[rep].Sport, Runs: len(b.members), Track: tracks[rep]})
+		tracked = append(tracked, workouts.RouteTrack{ID: routeID, Sport: rows[rep].Sport, Runs: len(b.members), Track: tracks[rep]})
 		if err := q.SetRouteRepresentative(ctx, &db.SetRouteRepresentativeParams{ID: routeID, UserID: userID, RepresentativeWorkoutID: &rows[rep].WorkoutID}); err != nil {
 			return err
 		}
@@ -468,13 +486,31 @@ func detectRoutes(ctx context.Context, q db.Querier, userID int32, unmerge int32
 			return err
 		}
 	}
-	return placeJittery(ctx, q, userID, placeable)
+	if err := linkRoutes(ctx, q, userID, tracked); err != nil {
+		return err
+	}
+	return placeJittery(ctx, q, userID, tracked)
 }
 
-// jitterCandidate is a route a jittery run can be placed on, with its representative's track.
+// linkRoutes replaces the user's links between routes of different sports over the same ground (workouts.LinkRoutes), from the routes as just rebuilt.
+func linkRoutes(ctx context.Context, q db.Querier, userID int32, routes []workouts.RouteTrack) error {
+	if err := q.DeleteRouteLinksByUser(ctx, userID); err != nil {
+		return err
+	}
+	for _, pair := range workouts.LinkRoutes(routes) {
+		a, b := routes[pair[0]].ID, routes[pair[1]].ID
+		for _, p := range []db.AddRouteLinkParams{{RouteID: a, LinkedRouteID: b, UserID: userID}, {RouteID: b, LinkedRouteID: a, UserID: userID}} {
+			if err := q.AddRouteLink(ctx, &p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // placeJittery marks each of the user's jittery runs with the route it follows (workouts.PlaceJittery) and the length of that route's representative, which totals count it at, and clears the mark of any other workout.
 // The mark depends only on the routes as just rebuilt.
-func placeJittery(ctx context.Context, q db.Querier, userID int32, routes []workouts.JitterRoute) error {
+func placeJittery(ctx context.Context, q db.Querier, userID int32, routes []workouts.RouteTrack) error {
 	jittery, err := q.ListJitteryTracksByUser(ctx, &db.ListJitteryTracksByUserParams{UserID: userID, JitteryReason: workouts.ExcludedJitteryTrack})
 	if err != nil {
 		return err

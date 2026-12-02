@@ -259,3 +259,25 @@ FROM
   LEFT JOIN workouts ON workouts.id = routes.representative_workout_id
 WHERE
   routes.user_id = $1;
+
+-- name: DeleteRouteLinksByUser :exec
+DELETE FROM route_links
+WHERE
+  user_id = $1;
+
+-- name: AddRouteLink :exec
+INSERT INTO
+  route_links (route_id, linked_route_id, user_id)
+VALUES
+  ($1, $2, $3);
+
+-- name: ListLinkedRouteIDs :many
+SELECT
+  linked_route_id
+FROM
+  route_links
+WHERE
+  route_id = $1
+  AND user_id = $2
+ORDER BY
+  linked_route_id;
