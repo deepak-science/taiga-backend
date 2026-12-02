@@ -169,6 +169,10 @@ func (m *storeModel) Route(ctx context.Context, id int32, window Window, userTok
 	}
 	for _, l := range linked {
 		other, err := q.GetRoute(ctx, &db.GetRouteParams{ID: l, UserID: userToken.ID})
+		// A regrouping between the two reads can delete it.
+		if IsNotFound(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
