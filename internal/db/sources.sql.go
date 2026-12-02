@@ -831,7 +831,7 @@ WHERE
   AND workouts.activity_file_id IS NOT NULL
   AND workouts.start_time IS NOT NULL
   AND workouts.start_time >= $2
-  AND workouts.source LIKE $3
+  AND lower(workouts.source) LIKE $3
   AND NOT EXISTS (
     SELECT
       1
