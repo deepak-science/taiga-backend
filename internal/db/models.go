@@ -88,6 +88,12 @@ type Route struct {
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
 }
 
+type RouteLink struct {
+	RouteID       int32 `json:"route_id"`
+	LinkedRouteID int32 `json:"linked_route_id"`
+	UserID        int32 `json:"user_id"`
+}
+
 type RouteOverride struct {
 	WorkoutID int32              `json:"workout_id"`
 	UserID    int32              `json:"user_id"`

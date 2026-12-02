@@ -11,6 +11,7 @@ import (
 )
 
 type Querier interface {
+	AddRouteLink(ctx context.Context, arg *AddRouteLinkParams) error
 	AddWorkoutRoute(ctx context.Context, arg *AddWorkoutRouteParams) error
 	ApproveDeviceAuthorization(ctx context.Context, arg *ApproveDeviceAuthorizationParams) (int64, error)
 	// The outer state check makes a lost race claim nothing (postgres re-checks it after waiting on the row lock), so no SKIP LOCKED and the same SQL runs on sqlite.
@@ -71,6 +72,7 @@ type Querier interface {
 	// Undoing a route's merges also drops the ones held by runs that aren't being grouped just now (excluded, say), or they'd bring the merge back later.
 	DeleteMergeOverridesByRoute(ctx context.Context, arg *DeleteMergeOverridesByRouteParams) error
 	DeleteRoute(ctx context.Context, arg *DeleteRouteParams) error
+	DeleteRouteLinksByUser(ctx context.Context, userID int32) error
 	DeleteRouteOverride(ctx context.Context, arg *DeleteRouteOverrideParams) error
 	// SQLite doesn't enforce ON DELETE CASCADE without a per-connection pragma, so a deleted route clears its own.
 	DeleteRouteOverridesByRoute(ctx context.Context, arg *DeleteRouteOverridesByRouteParams) error
@@ -175,6 +177,7 @@ type Querier interface {
 	ListJobsByUserAndState(ctx context.Context, arg *ListJobsByUserAndStateParams) ([]*Job, error)
 	// Every user's newest jobs; an empty state, kind or a user_id of 0 doesn't filter.
 	ListJobsForAdmin(ctx context.Context, arg *ListJobsForAdminParams) ([]*ListJobsForAdminRow, error)
+	ListLinkedRouteIDs(ctx context.Context, arg *ListLinkedRouteIDsParams) ([]int32, error)
 	// Each route with what it's called by: its name, and its representative run's distance.
 	ListRouteNamesByUser(ctx context.Context, userID int32) ([]*ListRouteNamesByUserRow, error)
 	ListRouteOverridesByUser(ctx context.Context, userID int32) ([]*RouteOverride, error)

@@ -285,8 +285,8 @@ func JitterOnRoute(jittery, representative *Track) (float64, bool) {
 	return d, d <= JitterRouteShapeMeters
 }
 
-// JitterRoute is a route a jittery run may be placed on, with its representative's track.
-type JitterRoute struct {
+// RouteTrack is a route with its representative's track, for placing jittery runs and linking routes across sports.
+type RouteTrack struct {
 	ID    int32
 	Sport string
 	Runs  int
@@ -295,7 +295,7 @@ type JitterRoute struct {
 
 // PlaceJittery picks the route of the run's sport that a jittery track follows (JitterOnRoute), as an index into routes, or -1 for none.
 // Closest by Fréchet wins, then the route with more runs, then the lower id, so the choice doesn't depend on the order routes come in.
-func PlaceJittery(track *Track, sport string, routes []JitterRoute) int {
+func PlaceJittery(track *Track, sport string, routes []RouteTrack) int {
 	best, bestD := -1, math.Inf(1)
 	for k, r := range routes {
 		if r.Sport != sport {
@@ -310,4 +310,25 @@ func PlaceJittery(track *Track, sport string, routes []JitterRoute) int {
 		}
 	}
 	return best
+}
+
+// LinkRoutes pairs routes of different sports whose representatives are the same route (SameRoute), as index pairs into routes with the lower ID first.
+// Every pair is checked: the same ground can carry one route of each sport, and nothing ties a route to only one other.
+func LinkRoutes(routes []RouteTrack) [][2]int {
+	var links [][2]int
+	for i := range routes {
+		for j := i + 1; j < len(routes); j++ {
+			a, b := i, j
+			if routes[b].ID < routes[a].ID {
+				a, b = b, a
+			}
+			if routes[a].Sport == routes[b].Sport {
+				continue
+			}
+			if _, ok := SameRoute(routes[a].Track, routes[b].Track); ok {
+				links = append(links, [2]int{a, b})
+			}
+		}
+	}
+	return links
 }

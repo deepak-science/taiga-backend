@@ -223,3 +223,56 @@ func TestTreadmillRunsAreNotScored(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, routes, "indoor runs have no track to match the outdoor one")
 }
+
+func TestRoutesOfDifferentSportsOverTheSameGroundAreLinked(t *testing.T) {
+	ctx := context.Background()
+	m, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)
+	alice := createUser(t, m, "alice@example.com")
+	upload := func(day int, sport typedef.Sport, secondsPerKm float64) *models.Workout {
+		start := time.Date(2026, 11, day, 7, 0, 0, 0, time.UTC)
+		content := testsupport.EncodeFITSport(t, start, []testsupport.Split{{Meters: 3000, Seconds: 3 * secondsPerKm}}, sport)
+		af, _, err := m.AddActivityFile(ctx, bytes.NewReader(content), start, alice, repo)
+		require.NoError(t, err)
+		w, _, err := m.CreateWorkoutFromActivityFile(ctx, af.ID, alice, repo)
+		require.NoError(t, err)
+		return w
+	}
+	run := upload(1, typedef.SportRunning, 300)
+	upload(2, typedef.SportRunning, 290)
+	upload(3, typedef.SportRunning, 310)
+	walk := upload(4, typedef.SportWalking, 600)
+	otherWalk := upload(5, typedef.SportWalking, 620)
+	// Runs heading east are other ground.
+	uploadHeading(t, m, repo, alice, 6, east, 300)
+	uploadHeading(t, m, repo, alice, 7, east, 300)
+	require.NoError(t, m.DetectRoutes(ctx, alice))
+
+	runRoute, err := m.WorkoutRoute(ctx, run.ID, alice)
+	require.NoError(t, err)
+	walkRoute, err := m.WorkoutRoute(ctx, walk.ID, alice)
+	require.NoError(t, err)
+	detail, err := m.Route(ctx, runRoute.ID, models.Window{}, alice)
+	require.NoError(t, err)
+	require.Len(t, detail.LinkedRoutes, 1, "only the walks share the runs' ground")
+	assert.Equal(t, walkRoute.ID, detail.LinkedRoutes[0].ID)
+	assert.Equal(t, "walking", detail.LinkedRoutes[0].Sport)
+	assert.Equal(t, 2, detail.LinkedRoutes[0].RunCount)
+	back, err := m.Route(ctx, walkRoute.ID, models.Window{}, alice)
+	require.NoError(t, err)
+	require.Len(t, back.LinkedRoutes, 1)
+	assert.Equal(t, runRoute.ID, back.LinkedRoutes[0].ID)
+	assert.Equal(t, 3, back.LinkedRoutes[0].RunCount)
+
+	inWindow, err := m.Route(ctx, runRoute.ID, models.Window{From: time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)}, alice)
+	require.NoError(t, err)
+	require.Len(t, inWindow.LinkedRoutes, 1, "the link is ground, whenever it was walked")
+	assert.Equal(t, 1, inWindow.LinkedRoutes[0].RunCount, "with figures over the window")
+
+	// The walks' route goes with its runs, and the link with it.
+	require.NoError(t, m.DeleteWorkout(ctx, walk.ID, alice))
+	require.NoError(t, m.DeleteWorkout(ctx, otherWalk.ID, alice))
+	require.NoError(t, m.DetectRoutes(ctx, alice))
+	detail, err = m.Route(ctx, runRoute.ID, models.Window{}, alice)
+	require.NoError(t, err)
+	assert.Empty(t, detail.LinkedRoutes)
+}

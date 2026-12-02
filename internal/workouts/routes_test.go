@@ -1,6 +1,7 @@
 package workouts
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"testing"
@@ -231,23 +232,23 @@ func TestPlaceJittery(t *testing.T) {
 	jittery := BuildTrack(runAlong(square, 1.2))
 	on := BuildTrack(runAlong(square, 1))
 	off := BuildTrack(runAlong(shifted(square, 40, 0), 1))
-	route := func(id int32, sport string, runs int, track *Track) JitterRoute {
-		return JitterRoute{ID: id, Sport: sport, Runs: runs, Track: track}
+	route := func(id int32, sport string, runs int, track *Track) RouteTrack {
+		return RouteTrack{ID: id, Sport: sport, Runs: runs, Track: track}
 	}
 	tests := []struct {
 		name   string
-		routes []JitterRoute
+		routes []RouteTrack
 		want   int32 // 0 for none
 	}{
-		{"only its own sport", []JitterRoute{route(1, "walking", 50, on), route(5, "running", 2, on)}, 5},
-		{"none of its sport", []JitterRoute{route(1, "walking", 50, on)}, 0},
-		{"closest first, over more runs", []JitterRoute{route(2, "running", 100, off), route(9, "running", 1, on)}, 9},
-		{"then more runs, over the older route", []JitterRoute{route(4, "running", 3, on), route(7, "running", 5, on)}, 7},
-		{"then the older route", []JitterRoute{route(7, "running", 3, on), route(4, "running", 3, on)}, 4},
+		{"only its own sport", []RouteTrack{route(1, "walking", 50, on), route(5, "running", 2, on)}, 5},
+		{"none of its sport", []RouteTrack{route(1, "walking", 50, on)}, 0},
+		{"closest first, over more runs", []RouteTrack{route(2, "running", 100, off), route(9, "running", 1, on)}, 9},
+		{"then more runs, over the older route", []RouteTrack{route(4, "running", 3, on), route(7, "running", 5, on)}, 7},
+		{"then the older route", []RouteTrack{route(7, "running", 3, on), route(4, "running", 3, on)}, 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, routes := range [][]JitterRoute{tt.routes, reversedRoutes(tt.routes)} {
+			for _, routes := range [][]RouteTrack{tt.routes, reversedRoutes(tt.routes)} {
 				var got int32
 				if k := PlaceJittery(jittery, "running", routes); k >= 0 {
 					got = routes[k].ID
@@ -260,8 +261,37 @@ func TestPlaceJittery(t *testing.T) {
 	}
 }
 
-func reversedRoutes(routes []JitterRoute) []JitterRoute {
+func reversedRoutes(routes []RouteTrack) []RouteTrack {
 	out := slices.Clone(routes)
 	slices.Reverse(out)
 	return out
+}
+
+func TestLinkRoutes(t *testing.T) {
+	loop := BuildTrack(runAlong(square, 1))
+	route := func(id int32, sport string, path []xy) RouteTrack {
+		return RouteTrack{ID: id, Sport: sport, Runs: 2, Track: BuildTrack(runAlong(path, 1))}
+	}
+	routes := []RouteTrack{
+		route(9, "walking", square),
+		route(3, "running", square),
+		{ID: 4, Sport: "running", Runs: 2, Track: loop},
+		route(5, "walking", reversed(square)),
+		route(6, "running", shifted(square, 0, 250)),
+		route(7, "walking", shifted(square, 0, 250)),
+	}
+	got := LinkRoutes(routes)
+	var ids [][2]int32
+	for _, p := range got {
+		if routes[p[0]].ID > routes[p[1]].ID {
+			t.Errorf("pair %v doesn't put the lower id first", p)
+		}
+		ids = append(ids, [2]int32{routes[p[0]].ID, routes[p[1]].ID})
+	}
+	// Two running routes on one loop both link to its walks, and the two routes two blocks over link to each other; the loop walked the other way round links to nothing.
+	want := [][2]int32{{3, 9}, {4, 9}, {6, 7}}
+	slices.SortFunc(ids, func(a, b [2]int32) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	if !slices.Equal(ids, want) {
+		t.Errorf("links %v, want %v", ids, want)
+	}
 }
