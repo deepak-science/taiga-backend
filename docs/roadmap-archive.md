@@ -241,6 +241,7 @@ Builds on the M6 series (positions); everything is per user, never matched acros
   - **Cross-sport by default:** a route is ground. Cluster every scored sport together, and split a route's figures (best time, run count, trend) by sport, since walking and running times don't compare. One concept instead of two, and a route page shows both. Costs: route list and detail figures gain a sport dimension; the first regrouping merges the pairs above, and of two named routes ("Long run", "Long walk") only one name survives, since names carry over by overlap; moves and merges lose their sport checks; the representative needs a rule (most runs' sport?).
   - **Linked:** routes stay per sport, and regrouping also records a derived link between routes of different sports whose representatives pass `SameRoute`. A route page says "also walked: Long walk". Every comparison stays within a sport, which is what M9's goal (comparing a route's runs on time) needs, names are untouched, and nothing migrates. One more derived relation, rebuilt from scratch like the rest.
   - Built linked (`route_links`, `linked_routes` on `GET /routes/{id}`): each regrouping relinks every pair of routes of different sports whose representatives pass `SameRoute`. Placing jittery runs still matches the run's own sport.
+  - [x] Frontend (taiga-frontend#52): the route page's summary ends with them, "Also walked: Long walk (4 walks)", each a link keeping the period.
 
 ## M10 — Corrections
 

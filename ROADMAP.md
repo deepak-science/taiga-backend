@@ -65,7 +65,6 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 
 ## M9 — Routes
 
-- [ ] **Linked routes, the frontend half.** `GET /routes/{id}` gives `linked_routes`: the route page should say "also walked: Long walk" and link to it.
 - [ ] **Cross-sport routes**, if the link turns out to be wanted everywhere: one route per piece of ground with its figures split by sport. The trade-offs against linking are in the archive.
 - [ ] **Variations.**
   - Small detours (a block around construction, GPS drift) fall inside the tolerance and still match.
@@ -154,6 +153,9 @@ A dependency bump can break things nothing tests for (sql-formatter changing mig
 - **Repository settings in Terraform.** Master here only takes pull requests (the `default-branch` ruleset), so `just release` can't push, and `seal` works only because the release app is on the ruleset's bypass list (`Integration`, `always`; set by hand 2026-11-22). taiga-frontend has no ruleset at all, so the two have already drifted apart.
   - A root in proxmox-homelab's `iac-live` (beside `github-oidc`, which already has the `deepak-science` GitHub provider), with `drift-ci` catching hand edits: import the backend's `default-branch` and Copilot rulesets, give the frontend the same, and put the release app on both bypass lists by its App ID.
   - Once the frontend has the ruleset, its local `just release` stops working too: both release through `seal`, or a release PR as with #117.
+- **Branch images for taiga-dev.** Both repos' CI builds the image on every branch but publishes only from master and tags, so trying an unmerged branch on taiga-dev means building the image locally and pushing it to ghcr by hand (which the auto-mode classifier won't do).
+  - The reason given when publishing stopped (taiga-frontend `1c7ea4f`, 2026-11-20) was that the homelab only deploys release and `master-<sha>` images; taiga-dev came three days later (proxmox-homelab#33), and is where a branch image is wanted.
+  - Publish `<branch>-<sha>` from pull requests (same-repo only, so a fork's PR can't push), and prune branch tags a while after their PR closes, since every push adds one.
 - **Faster CI.** A branch run takes about 2 minutes with the dependency cache restored. What's left:
   - The Determinate installer still lists FlakeHub's cache as a substituter, and every lookup there fails with 401 (some 400 a run). Harmless so far, but one run stalled 2½ minutes during those lookups; dropping it from the substituters would rule that out.
   - Run formatting, lint and tests as parallel jobs, so a formatting failure reports in seconds.
