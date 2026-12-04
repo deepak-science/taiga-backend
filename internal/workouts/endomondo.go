@@ -48,6 +48,9 @@ const EndomondoSource = "Endomondo"
 // pointsAgreeWithin is how far the points' last distance may stray from the stated total.
 const pointsAgreeWithin = 0.1
 
+// endomondoMaxFixGap is the most of a workout's distance that may pass without a GPS fix, from the start, between fixes, or to the end, for it to be measured along them; the export's widest is 188m.
+const endomondoMaxFixGap = 250
+
 type endomondoWorkout struct {
 	Sport      string                         `json:"sport"`
 	Source     string                         `json:"source"`
@@ -164,14 +167,19 @@ func ReadEndomondoFile(r io.Reader) (*Run, error) {
 // measureAlongFixes measures an outdoor run or walk with dense fixes along them, and gives it the shorter of its stated total and that track.
 // Endomondo's distances ran long of its own fixes in some years (2016 runs by about 4%, 2018 runs by 8% and walks by 20–45%), and its fixes, metres apart, can only cut corners.
 // On routes run again in 2019–20, the 2018 tracks match the later runs while the totals overshoot.
+// The fixes must cover the whole workout by Endomondo's own distances, or the track would drop or straighten what they miss.
 func measureAlongFixes(run *Run) {
-	fixes := 0
+	fixes, lastFix, widest := 0, 0.0, 0.0
 	for _, rec := range run.Records {
-		if !math.IsNaN(rec.Latitude) {
-			fixes++
+		if math.IsNaN(rec.Latitude) || math.IsNaN(rec.Distance.Meters) {
+			continue
 		}
+		widest = max(widest, rec.Distance.Meters-lastFix)
+		lastFix = rec.Distance.Meters
+		fixes++
 	}
-	if fixes < 2 || float64(fixes) < tcxMinPointsPerMile*run.Summary.DistanceMiles {
+	widest = max(widest, run.Summary.DistanceMiles*1609.344-lastFix)
+	if fixes < 2 || float64(fixes) < tcxMinPointsPerMile*run.Summary.DistanceMiles || widest > endomondoMaxFixGap {
 		return
 	}
 	run.Records = alongFixes(run.Records)
