@@ -150,12 +150,39 @@ func ReadEndomondoFile(r io.Reader) (*Run, error) {
 	case !pointsAgree(run.Records, distance.Meters, start):
 		run.Summary.ExcludedReason = ExcludedPointsDisagree
 	}
+	if run.Summary.ExcludedReason == "" && Scored(sport[0]) && sport[1] == "" {
+		measureAlongFixes(run)
+	}
 	// Before the points go: ones too poor to measure with still say where it was.
 	run.locate()
 	if run.Summary.ExcludedReason != "" {
 		run.Records = nil
 	}
 	return run, nil
+}
+
+// measureAlongFixes measures an outdoor run or walk with dense fixes along them, and gives it the shorter of its stated total and that track.
+// Endomondo's distances ran long of its own fixes in some years (2016 runs by about 4%, 2018 runs by 8% and walks by 20–45%), and its fixes, metres apart, can only cut corners.
+// On routes run again in 2019–20, the 2018 tracks match the later runs while the totals overshoot.
+func measureAlongFixes(run *Run) {
+	fixes := 0
+	for _, rec := range run.Records {
+		if !math.IsNaN(rec.Latitude) {
+			fixes++
+		}
+	}
+	if fixes < 2 || float64(fixes) < tcxMinPointsPerMile*run.Summary.DistanceMiles {
+		return
+	}
+	run.Records = alongFixes(run.Records)
+	track := &Distance{Meters: run.Records[len(run.Records)-1].Distance.Meters}
+	if track.AsMiles() >= run.Summary.DistanceMiles {
+		return
+	}
+	hours := run.Summary.TimeSeconds / 3600
+	run.Summary.DistanceMiles = track.AsMiles()
+	run.Summary.SpeedMph = track.AsMiles() / hours
+	run.Summary.PaceMinPerMile = hours * 60 / track.AsMiles()
 }
 
 // pointsAgree reports whether the points fit the stated totals: none before the start, and covering its distance.

@@ -20,6 +20,8 @@ type EndomondoPoint struct {
 	Time       time.Time
 	DistanceKm float64
 	Lat, Lon   float64
+	// NoPosition leaves the point without a location, as a phone between fixes.
+	NoPosition bool
 }
 
 // NewEndomondo records splits as sport (e.g. "RUNNING"), tracked by the phone.
@@ -46,12 +48,15 @@ func (e *Endomondo) Encode(t *testing.T) []byte {
 	type obj = map[string]any
 	points := make([][]obj, 0, len(e.Points))
 	for _, p := range e.Points {
-		points = append(points, []obj{
-			{"location": [][]obj{{{"latitude": p.Lat}, {"longitude": p.Lon}}}},
+		point := []obj{
 			{"distance_km": p.DistanceKm},
 			{"timestamp": p.Time.UTC().Format(time.UnixDate)},
 			{"heart_rate_bpm": RecordHeartRate},
-		})
+		}
+		if !p.NoPosition {
+			point = append(point, obj{"location": [][]obj{{{"latitude": p.Lat}, {"longitude": p.Lon}}}})
+		}
+		points = append(points, point)
 	}
 	raw, err := json.Marshal([]obj{
 		{"sport": e.Sport},

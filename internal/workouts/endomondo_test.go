@@ -33,11 +33,11 @@ func TestReadEndomondoRun(t *testing.T) {
 	assert.True(t, s.Scored())
 	assert.Equal(t, endomondoStart, s.StartTime)
 	assert.InDelta(t, 960, s.TimeSeconds, 1)
-	assert.InDelta(t, 3000/1609.344, s.DistanceMiles, 1e-6)
+	assert.InEpsilon(t, 3000/1609.344, s.DistanceMiles, 0.005)
 
 	require.Len(t, run.Records, 301)
 	last := run.Records[300]
-	assert.InDelta(t, 3000, last.Distance.Meters, 1e-6)
+	assert.InEpsilon(t, 3000, last.Distance.Meters, 0.005, "measured along the fixes")
 	assert.InDelta(t, 960, last.DurationFromStart.Seconds(), 1)
 	assert.InDelta(t, testsupport.StartLatitude, run.Records[0].Latitude, 1e-9)
 	assert.Equal(t, float64(testsupport.RecordHeartRate), last.HeartRate)
@@ -45,7 +45,7 @@ func TestReadEndomondoRun(t *testing.T) {
 	segments := workouts.FastestSegments(run, workouts.StandardDistances)
 	require.NotEmpty(t, segments)
 	assert.Equal(t, "1k", segments[0].Name)
-	assert.InDelta(t, 300, segments[0].Duration.Seconds(), 1e-6)
+	assert.InDelta(t, 300, segments[0].Duration.Seconds(), 3)
 	assert.NotNil(t, workouts.BuildTrack(run))
 }
 
@@ -110,6 +110,41 @@ func TestReadEndomondoPointsMayRunPastTheEnd(t *testing.T) {
 	run := readEndomondo(t, e)
 	assert.Empty(t, run.Summary.ExcludedReason)
 	assert.NotEmpty(t, run.Records)
+}
+
+// Endomondo's distances ran long of its own dense fixes, which can only cut corners: a longer total gives way to the track, a shorter one stays.
+func TestReadEndomondoDistanceIsTheShorterOfTotalAndTrack(t *testing.T) {
+	splits := []testsupport.Split{{Meters: 3000, Seconds: 900}}
+	for name, tc := range map[string]struct {
+		sport       string
+		scale, want float64
+		sparse      bool
+	}{
+		"run over the track":       {"RUNNING", 1.08, 3000, false},
+		"walk far over the track":  {"WALKING", 1.4, 3000, false},
+		"total under the track":    {"RUNNING", 0.97, 2910, false},
+		"too few fixes to measure": {"RUNNING", 1.08, 3240, true},
+		"treadmill":                {"TREADMILL_RUNNING", 1.08, 3240, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testsupport.NewEndomondo(endomondoStart, splits, tc.sport)
+			e.DistanceKm *= tc.scale
+			for i := range e.Points {
+				e.Points[i].DistanceKm *= tc.scale
+				e.Points[i].NoPosition = tc.sparse && i%20 != 0
+			}
+			run := readEndomondo(t, e)
+			s := run.Summary
+			assert.Empty(t, s.ExcludedReason)
+			assert.InEpsilon(t, tc.want/1609.344, s.DistanceMiles, 0.005)
+			assert.InEpsilon(t, 900*1609.344/tc.want/60, s.PaceMinPerMile, 0.005, "pace follows the distance")
+			if s.Scored() && !tc.sparse {
+				segments := workouts.FastestSegments(run, workouts.StandardDistances)
+				require.NotEmpty(t, segments)
+				assert.InDelta(t, 300, segments[0].Duration.Seconds(), 3, "efforts are measured along the fixes too")
+			}
+		})
+	}
 }
 
 func TestReadActivityFileTellsFormatsApart(t *testing.T) {
