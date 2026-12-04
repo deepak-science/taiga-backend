@@ -48,6 +48,9 @@ const EndomondoSource = "Endomondo"
 // pointsAgreeWithin is how far the points' last distance may stray from the stated total.
 const pointsAgreeWithin = 0.1
 
+// endomondoMaxFixGap is the most of a workout's distance that may pass without a GPS fix, from the start, between fixes, or to the end, for it to be measured along them; the export's widest is 188m.
+const endomondoMaxFixGap = 250
+
 type endomondoWorkout struct {
 	Sport      string                         `json:"sport"`
 	Source     string                         `json:"source"`
@@ -150,12 +153,47 @@ func ReadEndomondoFile(r io.Reader) (*Run, error) {
 	case !pointsAgree(run.Records, distance.Meters, start):
 		run.Summary.ExcludedReason = ExcludedPointsDisagree
 	}
+	if run.Summary.ExcludedReason == "" && Scored(sport[0]) && sport[1] == "" {
+		measureAlongFixes(run)
+	}
 	// Before the points go: ones too poor to measure with still say where it was.
 	run.locate()
 	if run.Summary.ExcludedReason != "" {
 		run.Records = nil
 	}
 	return run, nil
+}
+
+// measureAlongFixes measures an outdoor run or walk with dense fixes along them, and gives it the shorter of its stated total and that track.
+// Endomondo's distances ran long of its own fixes in some years (2016 runs by about 4%, 2018 runs by 8% and walks by 20–45%), and its fixes, metres apart, can only cut corners.
+// On routes run again in 2019–20, the 2018 tracks match the later runs while the totals overshoot.
+// The fixes must cover the whole workout by Endomondo's own distances, or the track would drop or straighten what they miss.
+func measureAlongFixes(run *Run) {
+	// Only a fix that moved counts: a phone repeating a stale position while the distance climbs has no fix over that stretch.
+	fixes, lastFix, widest := 0, 0.0, 0.0
+	var at [2]float64
+	for _, rec := range run.Records {
+		if math.IsNaN(rec.Latitude) || math.IsNaN(rec.Distance.Meters) || (fixes > 0 && at == [2]float64{rec.Latitude, rec.Longitude}) {
+			continue
+		}
+		at = [2]float64{rec.Latitude, rec.Longitude}
+		widest = max(widest, rec.Distance.Meters-lastFix)
+		lastFix = rec.Distance.Meters
+		fixes++
+	}
+	widest = max(widest, run.Summary.DistanceMiles*1609.344-lastFix)
+	if fixes < 2 || float64(fixes) < tcxMinPointsPerMile*run.Summary.DistanceMiles || widest > endomondoMaxFixGap {
+		return
+	}
+	run.Records = alongFixes(run.Records)
+	track := &Distance{Meters: run.Records[len(run.Records)-1].Distance.Meters}
+	if track.AsMiles() >= run.Summary.DistanceMiles {
+		return
+	}
+	hours := run.Summary.TimeSeconds / 3600
+	run.Summary.DistanceMiles = track.AsMiles()
+	run.Summary.SpeedMph = track.AsMiles() / hours
+	run.Summary.PaceMinPerMile = hours * 60 / track.AsMiles()
 }
 
 // pointsAgree reports whether the points fit the stated totals: none before the start, and covering its distance.

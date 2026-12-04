@@ -2,6 +2,7 @@ package workouts_test
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +34,11 @@ func TestReadEndomondoRun(t *testing.T) {
 	assert.True(t, s.Scored())
 	assert.Equal(t, endomondoStart, s.StartTime)
 	assert.InDelta(t, 960, s.TimeSeconds, 1)
-	assert.InDelta(t, 3000/1609.344, s.DistanceMiles, 1e-6)
+	assert.InEpsilon(t, 3000/1609.344, s.DistanceMiles, 0.005)
 
 	require.Len(t, run.Records, 301)
 	last := run.Records[300]
-	assert.InDelta(t, 3000, last.Distance.Meters, 1e-6)
+	assert.InEpsilon(t, 3000, last.Distance.Meters, 0.005, "measured along the fixes")
 	assert.InDelta(t, 960, last.DurationFromStart.Seconds(), 1)
 	assert.InDelta(t, testsupport.StartLatitude, run.Records[0].Latitude, 1e-9)
 	assert.Equal(t, float64(testsupport.RecordHeartRate), last.HeartRate)
@@ -45,7 +46,7 @@ func TestReadEndomondoRun(t *testing.T) {
 	segments := workouts.FastestSegments(run, workouts.StandardDistances)
 	require.NotEmpty(t, segments)
 	assert.Equal(t, "1k", segments[0].Name)
-	assert.InDelta(t, 300, segments[0].Duration.Seconds(), 1e-6)
+	assert.InDelta(t, 300, segments[0].Duration.Seconds(), 3)
 	assert.NotNil(t, workouts.BuildTrack(run))
 }
 
@@ -112,6 +113,48 @@ func TestReadEndomondoPointsMayRunPastTheEnd(t *testing.T) {
 	assert.NotEmpty(t, run.Records)
 }
 
+// Endomondo's distances ran long of its own dense fixes, which can only cut corners: a longer total gives way to the track, a shorter one stays.
+// Fixes that leave part of the workout out (GPS lost at the start, the end or partway) can't measure it, so it keeps its total.
+func TestReadEndomondoDistanceIsTheShorterOfTotalAndTrack(t *testing.T) {
+	splits := []testsupport.Split{{Meters: 3000, Seconds: 900}}
+	// The points are 10m apart, 301 of them; each case says which of them have no fix.
+	all := func(int) bool { return false }
+	for name, tc := range map[string]struct {
+		sport       string
+		scale, want float64
+		noFix       func(i int) bool
+	}{
+		"run over the track":       {"RUNNING", 1.08, 3000, all},
+		"walk far over the track":  {"WALKING", 1.4, 3000, all},
+		"total under the track":    {"RUNNING", 0.97, 2910, all},
+		"treadmill":                {"TREADMILL_RUNNING", 1.08, 3240, all},
+		"too few fixes to measure": {"RUNNING", 1.08, 3240, func(i int) bool { return i%20 != 0 }},
+		"no fix for the first km":  {"RUNNING", 1.08, 3240, func(i int) bool { return i < 100 }},
+		"no fix for the last km":   {"RUNNING", 1.08, 3240, func(i int) bool { return i > 200 }},
+		"no fix for 500m partway":  {"RUNNING", 1.08, 3240, func(i int) bool { return i > 100 && i < 150 }},
+		"no fix for 100m partway":  {"RUNNING", 1.08, 3000, func(i int) bool { return i > 100 && i < 110 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testsupport.NewEndomondo(endomondoStart, splits, tc.sport)
+			e.DistanceKm *= tc.scale
+			for i := range e.Points {
+				e.Points[i].DistanceKm *= tc.scale
+				e.Points[i].NoPosition = tc.noFix(i)
+			}
+			run := readEndomondo(t, e)
+			s := run.Summary
+			assert.Empty(t, s.ExcludedReason)
+			assert.InEpsilon(t, tc.want/1609.344, s.DistanceMiles, 0.005)
+			assert.InEpsilon(t, 900*1609.344/tc.want/60, s.PaceMinPerMile, 0.005, "pace follows the distance")
+			if s.Scored() && tc.want < 3100 {
+				segments := workouts.FastestSegments(run, workouts.StandardDistances)
+				require.NotEmpty(t, segments)
+				assert.InDelta(t, 300, segments[0].Duration.Seconds(), 3, "efforts are measured along the fixes too")
+			}
+		})
+	}
+}
+
 func TestReadActivityFileTellsFormatsApart(t *testing.T) {
 	start := time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)
 	splits := []testsupport.Split{{Meters: 1000, Seconds: 300}}
@@ -127,5 +170,33 @@ func TestReadActivityFileTellsFormatsApart(t *testing.T) {
 	} {
 		_, err := workouts.ReadActivityFile(strings.NewReader(content))
 		assert.ErrorIs(t, err, workouts.ErrUnreadableFile, name)
+	}
+}
+
+// A position repeated while the distance climbs is a stale fix, not a new one; a phone often repeats one for a point or two, but a stretch of them leaves that stretch unmeasured.
+func TestReadEndomondoStalePositionsAreNoFix(t *testing.T) {
+	splits := []testsupport.Split{{Meters: 3000, Seconds: 900}}
+	for name, tc := range map[string]struct {
+		stale func(i int) bool
+		want  float64
+	}{
+		"every position repeated once": {func(i int) bool { return i%2 == 1 }, 3000},
+		"stuck for 500m partway":       {func(i int) bool { return i > 100 && i < 150 }, 3240},
+		"stuck from the start":         {func(i int) bool { return i > 0 }, 3240},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testsupport.NewEndomondo(endomondoStart, splits, "RUNNING")
+			e.DistanceKm *= 1.08
+			for i := range e.Points {
+				e.Points[i].DistanceKm *= 1.08
+				if tc.stale(i) {
+					e.Points[i].Lat, e.Points[i].Lon = e.Points[i-1].Lat, e.Points[i-1].Lon
+				}
+			}
+			s := readEndomondo(t, e).Summary
+			assert.Empty(t, s.ExcludedReason)
+			assert.InEpsilon(t, tc.want/1609.344, s.DistanceMiles, 0.005)
+			assert.False(t, math.IsInf(s.PaceMinPerMile, 0))
+		})
 	}
 }

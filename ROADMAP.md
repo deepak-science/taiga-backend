@@ -61,7 +61,6 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 - [ ] Not handled: connecting again while a sync is running can leave the old session's refreshed tokens saved over the new ones, which shows as "connect again" once more.
 - [ ] Endomondo notes (`message`, on 52 of 405 workouts) aren't kept; workouts have nowhere to put them yet.
 - [ ] **Jittery runs, the frontend half.** A jittery Google Fit run placed on a route (`jitter_route_id`, `jitter_route_miles`) counts in totals at the route's length. Not shown yet: the route's distance on the workout ("about 6.3 mi, on route 12"), and map-matched splits as estimates.
-- [ ] **Inflated Endomondo totals.** Some counted Endomondo runs have totals far over their tracks (395 and 396 at +22%, 482, 495 and 499 at +10–12%). Endomondo files have dense points, so the track shouldn't cut corners that much; worth the same pace check against their routes that confirmed the jittery Google Fit runs.
 
 ## M9 — Routes
 
