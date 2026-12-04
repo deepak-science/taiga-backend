@@ -169,11 +169,14 @@ func ReadEndomondoFile(r io.Reader) (*Run, error) {
 // On routes run again in 2019–20, the 2018 tracks match the later runs while the totals overshoot.
 // The fixes must cover the whole workout by Endomondo's own distances, or the track would drop or straighten what they miss.
 func measureAlongFixes(run *Run) {
+	// Only a fix that moved counts: a phone repeating a stale position while the distance climbs has no fix over that stretch.
 	fixes, lastFix, widest := 0, 0.0, 0.0
+	var at [2]float64
 	for _, rec := range run.Records {
-		if math.IsNaN(rec.Latitude) || math.IsNaN(rec.Distance.Meters) {
+		if math.IsNaN(rec.Latitude) || math.IsNaN(rec.Distance.Meters) || (fixes > 0 && at == [2]float64{rec.Latitude, rec.Longitude}) {
 			continue
 		}
+		at = [2]float64{rec.Latitude, rec.Longitude}
 		widest = max(widest, rec.Distance.Meters-lastFix)
 		lastFix = rec.Distance.Meters
 		fixes++

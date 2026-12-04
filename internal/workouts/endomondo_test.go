@@ -2,6 +2,7 @@ package workouts_test
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +170,33 @@ func TestReadActivityFileTellsFormatsApart(t *testing.T) {
 	} {
 		_, err := workouts.ReadActivityFile(strings.NewReader(content))
 		assert.ErrorIs(t, err, workouts.ErrUnreadableFile, name)
+	}
+}
+
+// A position repeated while the distance climbs is a stale fix, not a new one; a phone often repeats one for a point or two, but a stretch of them leaves that stretch unmeasured.
+func TestReadEndomondoStalePositionsAreNoFix(t *testing.T) {
+	splits := []testsupport.Split{{Meters: 3000, Seconds: 900}}
+	for name, tc := range map[string]struct {
+		stale func(i int) bool
+		want  float64
+	}{
+		"every position repeated once": {func(i int) bool { return i%2 == 1 }, 3000},
+		"stuck for 500m partway":       {func(i int) bool { return i > 100 && i < 150 }, 3240},
+		"stuck from the start":         {func(i int) bool { return i > 0 }, 3240},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testsupport.NewEndomondo(endomondoStart, splits, "RUNNING")
+			e.DistanceKm *= 1.08
+			for i := range e.Points {
+				e.Points[i].DistanceKm *= 1.08
+				if tc.stale(i) {
+					e.Points[i].Lat, e.Points[i].Lon = e.Points[i-1].Lat, e.Points[i-1].Lon
+				}
+			}
+			s := readEndomondo(t, e).Summary
+			assert.Empty(t, s.ExcludedReason)
+			assert.InEpsilon(t, tc.want/1609.344, s.DistanceMiles, 0.005)
+			assert.False(t, math.IsInf(s.PaceMinPerMile, 0))
+		})
 	}
 }
