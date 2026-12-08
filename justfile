@@ -29,6 +29,10 @@ test:
     go test -coverprofile ./coverage/profile.cov ./...
     go tool cover -html ./coverage/profile.cov -o ./coverage/cover.html
 
+# run the tests against a throwaway PostgreSQL instead of SQLite (docs/testing.md); arguments replace ./..., e.g. `just test-postgres ./internal/models`
+test-postgres *packages='./...':
+    ./scripts/with-postgres.sh go test {{ packages }}
+
 # Vet sqlc
 vet_sqlc:
     #!/usr/bin/env bash

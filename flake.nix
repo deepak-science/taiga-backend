@@ -156,6 +156,20 @@
         });
         # The package itself, whose checkPhase runs `go test`, so CI's tests and binary are one build.
         go-test = pkgs.taiga;
+        # The same tests against a throwaway PostgreSQL in place of SQLite (docs/testing.md).
+        # A check of its own, so the package and the image never wait on a database server; only the tests run, since the binaries are go-test's.
+        go-test-postgres = pkgs.taiga.overrideAttrs (old: {
+          pname = "taiga-go-test-postgres";
+          nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ pkgs.postgresql ];
+          dontBuild = true;
+          doCheck = true;
+          checkPhase = ''
+            runHook preCheck
+            bash scripts/with-postgres.sh go test ./...
+            runHook postCheck
+          '';
+          installPhase = "touch $out";
+        });
         # Built here so CI's image step finds it done.
         docker-image = dockerImageFor pkgs;
       });
