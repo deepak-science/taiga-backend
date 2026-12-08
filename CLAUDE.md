@@ -117,6 +117,7 @@ nix build                # Alternative nix build
 ```bash
 just test                # Run full test suite with coverage
 just full_test           # Run tests + sqlc vet + sqlc diff
+just test-postgres       # Run the Go tests against a throwaway PostgreSQL (docs/testing.md)
 just vet_sqlc            # Validate sqlc configuration
 just fmt                 # Format code using nix
 just update              # nix flake update
@@ -468,7 +469,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 - Full Nix flake for reproducible development environment
 - All dependencies declared in `flake.nix`
 - Supported systems: `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`
-- Flake `checks`: `formatting` (treefmt), `golangci-lint`, `go-test` (the `taiga` package itself, whose build runs `go test`) and `docker-image` — all run by `nix flake check`
+- Flake `checks`: `formatting` (treefmt), `golangci-lint`, `go-test` (the `taiga` package itself, whose build runs `go test`), `go-test-postgres` (the same tests on a throwaway PostgreSQL) and `docker-image` — all run by `nix flake check`
 - `gomod2nix.toml`'s `cachePackages` (written by `gomod2nix generate --with-deps`, which `just chores` runs) lists the dependencies to precompile into a Go build cache, `.#go-cache`. It's built without the ldflags (which stamp the commit), so its store path only changes with the dependencies, and CI keeps it between runs with `actions/cache`. The package and lint builds restore it; the package's checkPhase is plain `go test ./...` (tests in parallel, keeping `-trimpath` so they hit the cache), and its source unpacks to `/build/source` like the cache's, since cgo packages (go-sqlite3) miss from any other directory. Test helpers find the repo with `testsupport.RepoRoot` (walking up to `go.mod`), as `runtime.Caller` gives no file paths under `-trimpath`
 - Consistent formatting and building across machines
 
@@ -542,4 +543,5 @@ The application provides a comprehensive API for managing activity files (primar
 - Store writes that must land together go through `store.InTx`; SQLite opens transactions `IMMEDIATE` so concurrent writers wait on `busy_timeout` instead of failing
 
 ### Testing
-- `internal/testsupport` provides real dependencies for integration tests: a migrated file-backed SQLite model, a local file repo, a throwaway RSA toker, `NewFakeCOROS` (COROS's OAuth and MCP servers, answering as COROS was recorded to; the recordings are in `internal/coros/testdata`), and `EncodeFIT` / `EncodeFITFromWatch` (with a session's figures, laps, stride data and a developer field) / `EncodeMultiSessionFIT` / `NewEndomondo` / `NewTCX` for synthetic activity files
+- The tests run on SQLite by default and on PostgreSQL when `TAIGA_TEST_POSTGRES_URL` is set, which `just test-postgres` and the `go-test-postgres` flake check do against a throwaway server (`docs/testing.md`); a test never opens SQLite itself unless SQLite is its subject
+- `internal/testsupport` provides real dependencies for integration tests: a model on a migrated database of the test's own (`NewModel`, `NewStore`, `DBConfig`; a SQLite file, or a PostgreSQL database copied from a migrated template), a local file repo, a throwaway RSA toker, `NewFakeCOROS` (COROS's OAuth and MCP servers, answering as COROS was recorded to; the recordings are in `internal/coros/testdata`), and `EncodeFIT` / `EncodeFITFromWatch` (with a session's figures, laps, stride data and a developer field) / `EncodeMultiSessionFIT` / `NewEndomondo` / `NewTCX` for synthetic activity files

@@ -1,0 +1,56 @@
+# Testing
+
+`go test ./...` runs everything on SQLite, a database file per test.
+Production runs PostgreSQL, whose migrations, locking and SQL differ, so the same tests also run against a real PostgreSQL.
+`just test` does both: `nix flake check`, which has a check for each, then `go test ./...` on SQLite for the coverage report.
+
+## The PostgreSQL lane
+
+```bash
+just test-postgres                       # every package
+just test-postgres ./internal/models     # or only some
+```
+
+`scripts/with-postgres.sh` does the work: `initdb` into a temporary directory, a server listening on a unix socket there and nowhere else, the command run with `TAIGA_TEST_POSTGRES_URL` set, then the server stopped and the directory deleted.
+It needs `initdb` and `pg_ctl`, which the dev shell has (`nix develop`).
+Any command can go through it, e.g. `scripts/with-postgres.sh go test -race ./internal/store`.
+
+`nix flake check` runs the lane too, as the `go-test-postgres` check, so CI needs no database service; `nix build .#checks.x86_64-linux.go-test-postgres -L` runs it alone.
+
+### Another server
+
+Set `TAIGA_TEST_POSTGRES_URL` to a `postgres://` URL and run `go test` as usual:
+
+```bash
+TAIGA_TEST_POSTGRES_URL='postgres://postgres:secret@localhost:5432/postgres' go test ./...
+```
+
+- The role must be allowed to create and drop databases. The database the URL names is only connected to for that; no test writes to it.
+- `sslmode` is `disable` unless the URL says otherwise.
+- Each test's store keeps a pool of up to 25 connections and packages run side by side, so the server's `max_connections` should be a few hundred (the script sets 300).
+- PostgreSQL 13 or newer, for `DROP DATABASE ... WITH (FORCE)`.
+
+### What a test gets
+
+`testsupport.NewModel`, `NewStore` and `DBConfig` hand each test a migrated database of its own, on either database:
+
+- On SQLite it's a file in the test's temporary directory.
+- On PostgreSQL it's a database `taiga_test_<random>`, dropped when the test ends.
+  It's copied from a template, `taiga_template_<hash of migrations/>`, which the first test process to need it migrates once under an advisory lock.
+  A throwaway server takes its templates with it; on a server that stays, an old template is left behind each time the migrations change, and `DROP DATABASE` clears it.
+
+`testsupport.EmptyPostgres` is a database with nothing applied, for tests of the migrations themselves; it skips the test when the variable isn't set.
+`testsupport.OnPostgres()` says which database the run is on, for the rare test that only makes sense on one.
+
+### What runs on PostgreSQL
+
+- `internal/migration`: every migration in `migrations/` goes up, down and up again one at a time, then all the way down to an empty database and back up. The same runs on `migrations-sqlite/` in the default lane, along with a check that both directories hold the same files.
+- `internal/store`, `internal/models`, `internal/jobs`, `internal/routes`, `internal/server` and the `cmd/` tests that use `testsupport`.
+
+What still runs on SQLite, or on no database, whatever the variable says:
+
+- Tests that build their own SQLite store on purpose: `store_test.go`'s checks of what can't be opened, `routes_test.go`'s unmigrated `:memory:` model behind the health and routing checks, and `server_test.go`'s boot on a made-up migration.
+- Packages that never touch a database (`internal/workouts`, `internal/coros`, `internal/backup` and so on); they run again unchanged.
+
+The throwaway server is initialised with `--no-locale`, so text sorts by byte (the `C` collation).
+A deployment with another collation can order text differently; no test covers that.
