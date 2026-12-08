@@ -169,12 +169,20 @@ func (d *DBConfig) DSN() string {
 	switch d.Driver {
 	case "postgres":
 		return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-			d.Host, d.Port, d.User, d.Password, d.Name, d.SSLMode)
+			dsnValue(d.Host), dsnValue(d.Port), dsnValue(d.User), dsnValue(d.Password), dsnValue(d.Name), dsnValue(d.SSLMode))
 	case "sqlite":
 		return d.FilePath
 	default:
 		return ""
 	}
+}
+
+// dsnValue quotes a keyword/value DSN's value when it has to be: left bare, an empty one swallows the next keyword and one with a space is cut short.
+func dsnValue(v string) string {
+	if v != "" && !strings.ContainsAny(v, " \t\n\r\v\f'\\") {
+		return v
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
 // IsDevelopment returns true if running in development mode
