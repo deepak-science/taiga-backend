@@ -79,6 +79,12 @@ func initDB(cfg *config.Config) error {
 		}
 		return fmt.Errorf("failed to initialize migrator: %w", err)
 	}
+	// Closes db too. The store has its own connections, so leaving these open would hold one on the server for as long as the process runs.
+	defer func() {
+		if closeErr := migrator.Close(); closeErr != nil {
+			log.Printf("error closing migrator: %v", closeErr)
+		}
+	}()
 
 	// Run down migrations if auto_down is enabled and in development
 	if cfg.Db.DropOnStart && cfg.App.IsDevelopment() {
@@ -92,12 +98,6 @@ func initDB(cfg *config.Config) error {
 	if cfg.Db.AutoMigrateUp {
 		log.Println("Running database migrations...")
 		if err := migrator.Up(); err != nil {
-			if closeErr := migrator.Close(); closeErr != nil {
-				log.Printf("error closing migrator after migration failure: %v", closeErr)
-			}
-			if closeErr := db.Close(); closeErr != nil {
-				log.Printf("error closing db after migration failure: %v", closeErr)
-			}
 			return fmt.Errorf("failed to run migrations: %w", err)
 		}
 
