@@ -16,22 +16,9 @@ import (
 	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 )
 
-func newSqliteStore(t *testing.T) store.Store {
-	t.Helper()
-	s, err := store.GetStore(&config.Config{Db: config.DBConfig{
-		Driver:        "sqlite",
-		FilePath:      filepath.Join(t.TempDir(), "test.db"),
-		MigrationPath: filepath.Join(testsupport.RepoRoot(), "migrations-sqlite"),
-		AutoMigrateUp: true,
-	}})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = s.Close() })
-	return s
-}
-
 func TestInTxCommitsOrRollsBack(t *testing.T) {
 	ctx := context.Background()
-	s := newSqliteStore(t)
+	s := testsupport.NewStore(t)
 	boom := errors.New("boom")
 
 	err := s.InTx(ctx, func(q db.Querier) error {
@@ -73,7 +60,7 @@ func TestGetStoreRejectsWhatItCannotOpen(t *testing.T) {
 
 func TestHealthyUntilClosed(t *testing.T) {
 	ctx := context.Background()
-	s := newSqliteStore(t)
+	s := testsupport.NewStore(t)
 	require.NoError(t, s.Healthy(ctx))
 
 	require.NoError(t, s.Close())
@@ -82,12 +69,7 @@ func TestHealthyUntilClosed(t *testing.T) {
 
 func TestMigratedDataOutlivesTheStore(t *testing.T) {
 	ctx := context.Background()
-	cfg := &config.Config{Db: config.DBConfig{
-		Driver:        "sqlite",
-		FilePath:      filepath.Join(t.TempDir(), "test.db"),
-		MigrationPath: filepath.Join(testsupport.RepoRoot(), "migrations-sqlite"),
-		AutoMigrateUp: true,
-	}}
+	cfg := &config.Config{Db: testsupport.DBConfig(t)}
 
 	first, err := store.GetStore(cfg)
 	require.NoError(t, err)
@@ -109,9 +91,10 @@ func TestMigratedDataOutlivesTheStore(t *testing.T) {
 
 func TestConcurrentTransactionsWaitTheirTurn(t *testing.T) {
 	ctx := context.Background()
-	s := newSqliteStore(t)
+	s := testsupport.NewStore(t)
 
 	// Each reads, then writes: the shape that gets SQLITE_BUSY straight away unless transactions take the write lock up front.
+	// PostgreSQL has no such lock; there it only shows the pool carrying them side by side.
 	const writers = 16
 	errs := make(chan error, writers)
 	for i := range writers {
@@ -146,4 +129,34 @@ func TestErrorStoreFailsEverything(t *testing.T) {
 	assert.Error(t, err)
 	assert.Error(t, s.InTx(ctx, func(db.Querier) error { return nil }))
 	assert.NoError(t, s.Close())
+}
+
+func TestInSnapshotSeesOneMomentAndCannotWrite(t *testing.T) {
+	if !testsupport.OnPostgres() {
+		t.Skip("PostgreSQL only: a SQLite snapshot is an ordinary transaction, which holds the write lock")
+	}
+	ctx := context.Background()
+	s := testsupport.NewStore(t)
+	q, err := s.GetQuerier()
+	require.NoError(t, err)
+
+	err = s.InSnapshot(ctx, func(snapshot db.Querier) error {
+		_, err := snapshot.SelectEmailPasswordForAuth(ctx, "late@example.com")
+		require.Error(t, err)
+		// Committed outside while the snapshot is open.
+		_, err = q.CreateUser(ctx, &db.CreateUserParams{Email: "late@example.com", DisplayName: "l"})
+		require.NoError(t, err)
+		_, err = snapshot.SelectEmailPasswordForAuth(ctx, "late@example.com")
+		assert.Error(t, err, "the snapshot is from before the insert")
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = q.SelectEmailPasswordForAuth(ctx, "late@example.com")
+	assert.NoError(t, err)
+
+	err = s.InSnapshot(ctx, func(snapshot db.Querier) error {
+		_, err := snapshot.CreateUser(ctx, &db.CreateUserParams{Email: "never@example.com", DisplayName: "n"})
+		return err
+	})
+	assert.Error(t, err, "a snapshot is read-only")
 }

@@ -6,34 +6,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/routes"
-	"gitea.deepak.science/deepak/taiga/internal/store"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 )
 
-// migratedModel is a file-backed SQLite model with the real schema; :memory: would give each pooled connection its own empty database.
+// migratedModel is a model on a database with the real schema.
 func migratedModel(t *testing.T) models.Model {
 	t.Helper()
-	s, err := store.GetStore(&config.Config{
-		Db: config.DBConfig{
-			Driver:        "sqlite",
-			FilePath:      filepath.Join(t.TempDir(), "test.db"),
-			MigrationPath: "../../migrations-sqlite",
-			AutoMigrateUp: true,
-		},
-	})
-	require.NoError(t, err)
-	m := models.NewFromStore(s)
-	t.Cleanup(func() { _ = m.Close() })
-	return m
+	return testsupport.NewModel(t)
 }
 
 func TestCreateTokenRejectsBadCredentialsWith401(t *testing.T) {

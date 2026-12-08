@@ -1,4 +1,4 @@
-// Package testsupport builds real dependencies (migrated SQLite, local file repo, encoded FIT files) for integration tests.
+// Package testsupport builds real dependencies (a migrated database, local file repo, encoded FIT files) for integration tests.
 package testsupport
 
 import (
@@ -44,8 +44,7 @@ func RepoRoot() string {
 	}
 }
 
-// NewModel returns a model on a fresh file-backed SQLite database with all migrations applied.
-// A file rather than :memory: because each pooled connection would otherwise get its own empty database.
+// NewModel returns a model on a fresh database with all migrations applied (DBConfig: SQLite, or PostgreSQL when PostgresEnv is set).
 func NewModel(t *testing.T) models.Model {
 	t.Helper()
 	return models.NewFromStore(NewStore(t))
@@ -54,15 +53,7 @@ func NewModel(t *testing.T) models.Model {
 // NewStore is the database under NewModel, for a test that has to look at rows no model call shows; models.NewFromStore puts a model on it.
 func NewStore(t *testing.T) store.Store {
 	t.Helper()
-	cfg := &config.Config{
-		Db: config.DBConfig{
-			Driver:        "sqlite",
-			FilePath:      filepath.Join(t.TempDir(), "test.db"),
-			MigrationPath: filepath.Join(RepoRoot(), "migrations-sqlite"),
-			AutoMigrateUp: true,
-		},
-	}
-	s, err := store.GetStore(cfg)
+	s, err := store.GetStore(&config.Config{Db: DBConfig(t)})
 	if err != nil {
 		t.Fatalf("opening test store: %v", err)
 	}
