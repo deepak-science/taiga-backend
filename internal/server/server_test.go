@@ -16,6 +16,7 @@ import (
 
 	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/server"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 )
 
 func createTestConfig(t *testing.T) *config.Config {
@@ -113,6 +114,21 @@ func TestNewWithMigrations(t *testing.T) {
 
 	err = srv.Shutdown(ctx)
 	assert.NoError(t, err)
+}
+
+// Boots on the repo's own migrations, on whichever database the tests run against.
+func TestNewOnTheRealSchema(t *testing.T) {
+	// Before createTestConfig, which changes directory to somewhere the repo can't be found from.
+	db := testsupport.DBConfig(t)
+	cfg := createTestConfig(t)
+	cfg.Db = db
+
+	srv, err := server.New(cfg)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	assert.NoError(t, srv.Shutdown(ctx))
 }
 
 func TestServerHTTPEndpoints(t *testing.T) {

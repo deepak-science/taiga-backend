@@ -198,6 +198,22 @@ func TestDSNPostgreSQL(t *testing.T) {
 	assert.Equal(t, expected, db.DSN())
 }
 
+func TestDSNPostgreSQLQuotesWhatNeedsIt(t *testing.T) {
+	db := &config.DBConfig{
+		Driver:   "postgres",
+		Host:     "/run/postgresql",
+		Port:     "5432",
+		User:     "testuser",
+		Password: "",
+		Name:     "it's a db",
+		SSLMode:  "disable",
+	}
+
+	// Bare, the empty password would take "dbname=..." as its value and the name would stop at its first space.
+	expected := `host=/run/postgresql port=5432 user=testuser password='' dbname='it\'s a db' sslmode=disable`
+	assert.Equal(t, expected, db.DSN())
+}
+
 func TestDSNSQLite(t *testing.T) {
 	db := &config.DBConfig{
 		Driver:   "sqlite",

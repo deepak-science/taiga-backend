@@ -6,11 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 
 	"gitea.deepak.science/deepak/taiga/internal/migration"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 )
 
 func TestNewWithSQLite(t *testing.T) {
@@ -45,15 +48,103 @@ func TestNewWithSQLite(t *testing.T) {
 }
 
 func TestNewWithPostgres(t *testing.T) {
-	// Create temp directory for test migrations
-	tempDir := t.TempDir()
-	migrationsPath := filepath.Join(tempDir, "migrations")
-	err := os.MkdirAll(migrationsPath, 0755)
+	cfg := testsupport.EmptyPostgres(t)
+	db, err := sql.Open("postgres", cfg.DSN())
 	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
 
-	// Note: This test requires a mock or real postgres connection
-	// For this test, we'll skip if postgres isn't available
-	t.Skip("Postgres test requires actual postgres connection - skipping for unit tests")
+	migrator, err := migration.New(db, "postgres", cfg.MigrationPath)
+	require.NoError(t, err)
+	defer func() { _ = migrator.Close() }()
+
+	_, _, err = migrator.Version()
+	assert.ErrorIs(t, err, migrate.ErrNilVersion, "nothing is applied until asked")
+}
+
+// migrationDialects is the repo's two sets of migrations, each with a database to run them on.
+var migrationDialects = []struct {
+	name, driver, dir string
+	// tables lists what the migrations made, leaving out golang-migrate's own table.
+	tables string
+	dsn    func(t *testing.T) string
+}{
+	{
+		name: "sqlite", driver: "sqlite", dir: "migrations-sqlite",
+		tables: `SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'schema_migrations' AND name NOT LIKE 'sqlite_%'`,
+		dsn:    func(t *testing.T) string { return filepath.Join(t.TempDir(), "test.db") },
+	},
+	{
+		name: "postgres", driver: "postgres", dir: "migrations",
+		tables: `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'schema_migrations'`,
+		dsn: func(t *testing.T) string {
+			cfg := testsupport.EmptyPostgres(t)
+			return cfg.DSN()
+		},
+	},
+}
+
+// Every migration goes up, back down and up again on its own, so a down that leaves something behind fails the up that follows; then the whole lot comes down to nothing and goes back up.
+func TestMigrationsApplyAndRevert(t *testing.T) {
+	for _, dialect := range migrationDialects {
+		t.Run(dialect.name, func(t *testing.T) {
+			dir := filepath.Join(testsupport.RepoRoot(), dialect.dir)
+			ups, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+			require.NoError(t, err)
+			require.NotEmpty(t, ups)
+
+			db, err := sql.Open(dialect.driver, dialect.dsn(t))
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			migrator, err := migration.New(db, dialect.driver, dir)
+			require.NoError(t, err)
+			defer func() { _ = migrator.Close() }()
+
+			tables := func() []string {
+				rows, err := db.Query(dialect.tables)
+				require.NoError(t, err)
+				defer func() { _ = rows.Close() }()
+				names := []string{}
+				for rows.Next() {
+					var name string
+					require.NoError(t, rows.Scan(&name))
+					names = append(names, name)
+				}
+				require.NoError(t, rows.Err())
+				return names
+			}
+
+			for i := range ups {
+				n := i + 1
+				require.NoError(t, migrator.Steps(1), "migration %d up", n)
+				require.NoError(t, migrator.Steps(-1), "migration %d down", n)
+				require.NoError(t, migrator.Steps(1), "migration %d up again after its down", n)
+				version, dirty, err := migrator.Version()
+				require.NoError(t, err)
+				require.Equal(t, uint(n), version, "migrations are numbered from 1 without gaps")
+				require.False(t, dirty)
+			}
+			assert.NotEmpty(t, tables())
+
+			require.NoError(t, migrator.Down())
+			assert.Empty(t, tables(), "down leaves no table behind")
+			require.NoError(t, migrator.Up(), "up again from an emptied database")
+		})
+	}
+}
+
+// A migration written for one database and forgotten for the other only shows when the other is next deployed.
+func TestMigrationDialectsHaveTheSameFiles(t *testing.T) {
+	var names [][]string
+	for _, dialect := range migrationDialects {
+		entries, err := os.ReadDir(filepath.Join(testsupport.RepoRoot(), dialect.dir))
+		require.NoError(t, err)
+		var files []string
+		for _, entry := range entries {
+			files = append(files, entry.Name())
+		}
+		names = append(names, files)
+	}
+	assert.Equal(t, names[0], names[1])
 }
 
 func TestNewWithUnsupportedDriver(t *testing.T) {
