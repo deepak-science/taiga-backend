@@ -88,11 +88,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1795190423,
-        "narHash": "sha256-q14WTUwvChgj5ffZGru76GQb4mjEKlzj6lJeuYzpuCA=",
+        "lastModified": 1797188409,
+        "narHash": "sha256-1sDcGj4U6QPuREjN2TZxbbMsFLqi7+QImEzMNq1YlPA=",
         "owner": "dmallubhotla",
         "repo": "hanko",
-        "rev": "78cca348aad2a61fc53e120c10b3fadea0688ba6",
+        "rev": "437593e7291c08c3c2c34ba4eb345ca31e2f1747",
         "type": "github"
       },
       "original": {
