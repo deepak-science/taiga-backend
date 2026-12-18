@@ -156,7 +156,6 @@ A dependency bump can break things nothing tests for (sql-formatter changing mig
   - The reason given when publishing stopped (taiga-frontend `1c7ea4f`, 2026-11-20) was that the homelab only deploys release and `master-<sha>` images; taiga-dev came three days later (proxmox-homelab#33), and is where a branch image is wanted.
   - Publish `<branch>-<sha>` from pull requests (same-repo only, so a fork's PR can't push), and prune branch tags a while after their PR closes, since every push adds one.
 - **Faster CI.** A branch run takes about 2 minutes with the dependency cache restored. What's left:
-  - The Determinate installer still lists FlakeHub's cache as a substituter, and every lookup there fails with 401 (some 400 a run). Harmless so far, but one run stalled 2½ minutes during those lookups; dropping it from the substituters would rule that out.
   - Run formatting, lint and tests as parallel jobs, so a formatting failure reports in seconds.
 - **`taco` catches up with the API:** the writes (corrections, cutting or renaming a stretch, reprocessing), routes, totals, and files that failed to parse.
 - **`taco` with more than one server.** The credentials are already kept per backend, so a named profile (`--profile test`) is the config's half of that.
