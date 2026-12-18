@@ -23,6 +23,11 @@ jobs:
       contents: read
       packages: write
       id-token: write
+    env:
+      # Determinate Nix adds FlakeHub's cache as an extra substituter, and lookups there fail with 401; one run stalled 2½ minutes on them.
+      # Its /etc/nix/nix.conf adds it after including nix.custom.conf (where the action's extra-conf goes), so only NIX_CONFIG, read last, can replace the list.
+      # The runner is a trusted user, so the daemon takes it too.
+      NIX_CONFIG: substituters = https://cache.nixos.org
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,17 +35,8 @@ jobs:
           # so we need the full history available locally.
           fetch-depth: 0
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          # Determinate Nix adds FlakeHub's cache as an extra substituter, and lookups there fail with 401; one run stalled 2½ minutes on them.
-          # A plain `substituters` line, read after the `extra-substituters`, replaces the whole list.
-          extra-conf: |
-            substituters = https://cache.nixos.org
       - name: Substituters
-        run: |
-          nix config show substituters
-          for f in /etc/nix/*.conf /etc/determinate/*; do echo "== $f"; sudo cat "$f"; done
-          ls -la /etc/nix /etc/determinate || true
-          nix config show | grep -iE 'substit|flakehub|netrc'
+        run: nix config show substituters
       # No binary cache for everything: uploading the builds afterwards took about 3½ minutes a run, more than it saved.
       # Only the precompiled dependencies (.#go-cache) are kept between runs; their store path only changes with the dependencies, so it is the cache key.
       - name: Dependency cache path

@@ -22,6 +22,9 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    env:
+      # Keep FlakeHub's cache out of the substituters; ci.yml says why it has to be NIX_CONFIG.
+      NIX_CONFIG: substituters = https://cache.nixos.org
     steps:
       - name: Mint App token
         id: app-token
@@ -34,10 +37,6 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          # Keep FlakeHub's cache out of the substituters, as ci.yml does.
-          extra-conf: |
-            substituters = https://cache.nixos.org
       - name: Configure git identity
         env:
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
