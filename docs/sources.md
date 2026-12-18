@@ -81,6 +81,7 @@ An activity recorded in parts has several files, and how many isn't known until 
 | --- | --- |
 | COROS can't be reached, or answers with an error | The job retries with backoff, five times, then is dead; `last_error` on the connection says why. The hourly sweep leaves a connection with a dead job alone until it's retried (`POST /jobs/{id}/retry`, or `POST /sources/{id}/sync`). |
 | COROS no longer honours the tokens (the user removed taiga there, or a refresh token was lost) | The connection is marked `needs_reconnect` and nothing more is asked until the user connects again, which carries on from where the syncs had got to. |
+| The user connects again (or disconnects) while a sync runs | The sync saves tokens and records faults only over the tokens it read, so it can't put the old grant's tokens, or its refusal, on the new connection. Once it finds them replaced it stops, and syncs once more with the new ones under the same deadline, since connecting again can't queue a sync while one is running. |
 | An activity is still being recorded | It waits for the next sync; later ones aren't held up. |
 | COROS's list or file reply can't be read | The sync fails, as an outage does. |
 | COROS's own figures for an activity can't be read or fetched | The sync finishes and `last_error` says so; they're asked for again next time. |

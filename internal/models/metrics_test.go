@@ -56,8 +56,8 @@ func TestMetricsSnapshotCountsAcrossUsers(t *testing.T) {
 	job, err = m.ClaimJob(ctx, t0, t0.Add(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, models.JobSyncSource, job.Kind)
-	require.NoError(t, m.FailSourceSync(ctx, aliceConn.ID, "COROS was down", false, alice))
-	require.NoError(t, m.FailSourceSync(ctx, bobConn.ID, "turned away", true, bob))
+	require.NoError(t, m.FailSourceSync(ctx, aliceConn, "COROS was down", false, alice))
+	require.NoError(t, m.FailSourceSync(ctx, bobConn, "turned away", true, bob))
 
 	q, err := s.GetQuerier()
 	require.NoError(t, err)

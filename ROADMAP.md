@@ -58,7 +58,6 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 - [ ] Pickleball arrives as FIT sport `racket`, so it is named "Madison evening racket"; `sportNouns` has no better word for it.
 - [ ] **History.** A new connection starts a week back, since older runs are already here from exports and each file asked for counts against the 50 a day. To backfill a fresh account: walk back in windows, and match on start time first so a run already held costs no request.
 - [ ] **Which sports.** Everything comes across, as an export does. A per-connection list of sport codes (100–103 running, 900 walking) would keep the rest out.
-- [ ] Not handled: connecting again while a sync is running can leave the old session's refreshed tokens saved over the new ones, which shows as "connect again" once more.
 - [ ] Endomondo notes (`message`, on 52 of 405 workouts) aren't kept; workouts have nowhere to put them yet.
 - [ ] **Jittery runs, the frontend half.** A jittery Google Fit run placed on a route (`jitter_route_id`, `jitter_route_miles`) counts in totals at the route's length. Not shown yet: the route's distance on the workout ("about 6.3 mi, on route 12"), and map-matched splits as estimates.
 

@@ -37,7 +37,7 @@ var (
 	syncs = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: namespace,
 		Name:      "source_sync_duration_seconds",
-		Help:      "Source syncs, by kind and outcome (done, failed, needs_reconnect).",
+		Help:      "Source syncs, by kind and outcome (done, failed, needs_reconnect, superseded).",
 		Buckets:   []float64{.1, .5, 1, 5, 10, 30, 60, 120, 300},
 	}, []string{"kind", "outcome"})
 
@@ -131,7 +131,7 @@ type SyncActivities struct {
 	Listed, Imported, AlreadyHad, Unreadable, Waiting, Detailed, Matched, Files int
 }
 
-// Sync records one sync of a source; outcome is done, failed or needs_reconnect.
+// Sync records one sync of a source; outcome is done, failed, needs_reconnect or superseded (connected again or disconnected while it ran).
 func Sync(kind, outcome string, took time.Duration, a SyncActivities) {
 	syncs.WithLabelValues(kind, outcome).Observe(took.Seconds())
 	for result, n := range map[string]int{
