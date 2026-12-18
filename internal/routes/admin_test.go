@@ -309,6 +309,9 @@ func TestAdminDeployment(t *testing.T) {
 	_, err := m.SetAdmin(t.Context(), "root@example.com", true)
 	require.NoError(t, err)
 	root.uploadWorkout(testsupport.EncodeFIT(t, routeDay, []testsupport.Split{{Meters: 2000, Seconds: 600}}))
+	_, junk := root.uploadFile([]byte("junk with root@example.com in it"))
+	status, _ := root.post(fmt.Sprintf("/workouts/from-activity-file/%d", junk.ID))
+	require.Equal(t, http.StatusUnprocessableEntity, status)
 
 	status, body := root.get("/admin/deployment")
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -321,9 +324,12 @@ func TestAdminDeployment(t *testing.T) {
 		WorkoutsBehind   int64  `json:"workouts_behind"`
 		Accounts         int64  `json:"accounts"`
 		Workouts         int64  `json:"workouts"`
-		MigrationVersion int64  `json:"migration_version"`
-		MigrationDirty   bool   `json:"migration_dirty"`
-		Features         struct {
+		// The reason, never the error's text, which can quote the file.
+		FilesWithoutWorkout         int64            `json:"files_without_workout"`
+		FilesWithoutWorkoutByReason map[string]int64 `json:"files_without_workout_by_reason"`
+		MigrationVersion            int64            `json:"migration_version"`
+		MigrationDirty              bool             `json:"migration_dirty"`
+		Features                    struct {
 			RegistrationOpen bool     `json:"registration_open"`
 			Weather          string   `json:"weather"`
 			Sources          []string `json:"sources"`
@@ -344,7 +350,9 @@ func TestAdminDeployment(t *testing.T) {
 	assert.Zero(t, d.WorkoutsBehind)
 	assert.Equal(t, int64(1), d.Accounts)
 	assert.Equal(t, int64(1), d.Workouts)
-	assert.GreaterOrEqual(t, d.MigrationVersion, int64(24))
+	assert.Equal(t, int64(1), d.FilesWithoutWorkout)
+	assert.Equal(t, map[string]int64{"unreadable": 1}, d.FilesWithoutWorkoutByReason)
+	assert.GreaterOrEqual(t, d.MigrationVersion, int64(28))
 	assert.False(t, d.MigrationDirty)
 	assert.True(t, d.Features.RegistrationOpen)
 	assert.Equal(t, "open-meteo", d.Features.Weather)

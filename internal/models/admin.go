@@ -325,6 +325,9 @@ type DeploymentState struct {
 	Accounts       int64 `json:"accounts"`
 	Workouts       int64 `json:"workouts"`
 	Files          int64 `json:"files"`
+	// Files with no workout, and how many of them by why they last failed to parse (a ParseFailure); counts only, so nothing of a file shows.
+	FilesWithoutWorkout         int64                  `json:"files_without_workout"`
+	FilesWithoutWorkoutByReason map[ParseFailure]int64 `json:"files_without_workout_by_reason"`
 	// The migration the database is at; dirty means one failed partway and needs fixing by hand.
 	MigrationVersion int64 `json:"migration_version"`
 	MigrationDirty   bool  `json:"migration_dirty"`
@@ -347,6 +350,15 @@ func (m *storeModel) DeploymentState(ctx context.Context) (*DeploymentState, err
 			return fmt.Errorf("counting: %w", err)
 		}
 		out.WorkoutsBehind, out.Accounts, out.Workouts, out.Files = behind, totals.Accounts, totals.Workouts, totals.Files
+		reasons, err := q.CountFilesWithoutWorkoutByReason(ctx)
+		if err != nil {
+			return fmt.Errorf("counting files without a workout: %w", err)
+		}
+		out.FilesWithoutWorkoutByReason = map[ParseFailure]int64{}
+		for _, r := range reasons {
+			out.FilesWithoutWorkoutByReason[ParseFailure(r.Reason)] += r.Files
+			out.FilesWithoutWorkout += r.Files
+		}
 		return nil
 	})
 	return out, err

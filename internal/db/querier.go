@@ -22,6 +22,8 @@ type Querier interface {
 	ClearStretchSourceWorkout(ctx context.Context, arg *ClearStretchSourceWorkoutParams) error
 	CountDeploymentTotals(ctx context.Context) (*CountDeploymentTotalsRow, error)
 	CountDeviceAuthorizations(ctx context.Context) (int64, error)
+	// A file with no reason failed before reasons were kept, or had its workout deleted.
+	CountFilesWithoutWorkoutByReason(ctx context.Context) ([]*CountFilesWithoutWorkoutByReasonRow, error)
 	// For metrics: every user's jobs, never broken down by user.
 	CountJobsByKindAndState(ctx context.Context) ([]*CountJobsByKindAndStateRow, error)
 	CountSourceActivities(ctx context.Context, arg *CountSourceActivitiesParams) (int64, error)
@@ -249,6 +251,8 @@ type Querier interface {
 	// really we don't want to select password except specifically for auth.
 	// This query is useful for auth only and for nothing else, which should discourage misuse
 	SelectEmailPasswordForAuth(ctx context.Context, email string) (*SelectEmailPasswordForAuthRow, error)
+	// Not updated_at: that's for what the user changed, and this is derived.
+	SetActivityFileParseFailure(ctx context.Context, arg *SetActivityFileParseFailureParams) error
 	SetRouteRepresentative(ctx context.Context, arg *SetRouteRepresentativeParams) error
 	// For an activity dealt with before the sport code was kept.
 	SetSourceActivitySportType(ctx context.Context, arg *SetSourceActivitySportTypeParams) error

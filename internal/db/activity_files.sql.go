@@ -18,7 +18,7 @@ VALUES
   ($1, $2, $3)
 ON CONFLICT (user_id, file_repo_hash) DO NOTHING
 RETURNING
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 `
 
 type CreateActivityFileParams struct {
@@ -37,6 +37,7 @@ func (q *Queries) CreateActivityFile(ctx context.Context, arg *CreateActivityFil
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UserID,
+		&i.ParseFailure,
 	)
 	return &i, err
 }
@@ -60,7 +61,7 @@ func (q *Queries) DeleteActivityFile(ctx context.Context, arg *DeleteActivityFil
 
 const getActivityFile = `-- name: GetActivityFile :one
 SELECT
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 FROM
   activity_file
 WHERE
@@ -85,13 +86,14 @@ func (q *Queries) GetActivityFile(ctx context.Context, arg *GetActivityFileParam
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UserID,
+		&i.ParseFailure,
 	)
 	return &i, err
 }
 
 const getActivityFileByHash = `-- name: GetActivityFileByHash :one
 SELECT
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 FROM
   activity_file
 WHERE
@@ -118,13 +120,14 @@ func (q *Queries) GetActivityFileByHash(ctx context.Context, arg *GetActivityFil
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UserID,
+		&i.ParseFailure,
 	)
 	return &i, err
 }
 
 const listActivityFilesByUser = `-- name: ListActivityFilesByUser :many
 SELECT
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 FROM
   activity_file
 WHERE
@@ -149,6 +152,7 @@ func (q *Queries) ListActivityFilesByUser(ctx context.Context, userID *int32) ([
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.UserID,
+			&i.ParseFailure,
 		); err != nil {
 			return nil, err
 		}
@@ -162,7 +166,7 @@ func (q *Queries) ListActivityFilesByUser(ctx context.Context, userID *int32) ([
 
 const listActivityFilesWithoutWorkout = `-- name: ListActivityFilesWithoutWorkout :many
 SELECT
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 FROM
   activity_file
 WHERE
@@ -195,6 +199,7 @@ func (q *Queries) ListActivityFilesWithoutWorkout(ctx context.Context, userID *i
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.UserID,
+			&i.ParseFailure,
 		); err != nil {
 			return nil, err
 		}
@@ -204,6 +209,27 @@ func (q *Queries) ListActivityFilesWithoutWorkout(ctx context.Context, userID *i
 		return nil, err
 	}
 	return items, nil
+}
+
+const setActivityFileParseFailure = `-- name: SetActivityFileParseFailure :exec
+UPDATE activity_file
+SET
+  parse_failure = $1
+WHERE
+  id = $2
+  AND user_id = $3
+`
+
+type SetActivityFileParseFailureParams struct {
+	ParseFailure *string `json:"parse_failure"`
+	ID           int32   `json:"id"`
+	UserID       *int32  `json:"user_id"`
+}
+
+// Not updated_at: that's for what the user changed, and this is derived.
+func (q *Queries) SetActivityFileParseFailure(ctx context.Context, arg *SetActivityFileParseFailureParams) error {
+	_, err := q.db.Exec(ctx, setActivityFileParseFailure, arg.ParseFailure, arg.ID, arg.UserID)
+	return err
 }
 
 const updateActivityFile = `-- name: UpdateActivityFile :one
@@ -216,7 +242,7 @@ WHERE
   id = $1
   AND user_id = $2
 RETURNING
-  id, timestamp, file_repo_hash, created_at, updated_at, user_id
+  id, timestamp, file_repo_hash, created_at, updated_at, user_id, parse_failure
 `
 
 type UpdateActivityFileParams struct {
@@ -241,6 +267,7 @@ func (q *Queries) UpdateActivityFile(ctx context.Context, arg *UpdateActivityFil
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UserID,
+		&i.ParseFailure,
 	)
 	return &i, err
 }
