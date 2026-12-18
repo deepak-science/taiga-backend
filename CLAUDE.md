@@ -345,7 +345,7 @@ sources:
 - `DELETE /auth/sessions/{id}` (requires JWT token) - Revoke one; `204`
 
 ### Activity Files API (requires JWT token)
-- `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse. Each carries `parse_failure`, why the last attempt to make or rebuild its workout couldn't read it (`unreadable`, `multi_session`, `unsupported` or `other`; `models.ParseFailure`, never the error's text), null once a workout is made from it and for files that failed before this was kept
+- `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse. Each carries `parse_failure`, why the last attempt to make or rebuild its workout couldn't read it (`unreadable`, `multi_session`, `unsupported` or `other`; `models.ParseFailure`, never the error's text). It's cleared when a workout is made or rebuilt from the file, and set on a file that has a workout when its last rebuild failed (the workout keeps its previous summary); null for files that failed before this was kept
 - `GET /activity_files/{id}` - Get specific activity file metadata
 - `POST /activity_files` - Upload new activity file (multipart form with `file` and optional `timestamp`); `201` when new, `200` with the existing file when the user already uploaded the same content
 - `PUT /activity_files/{id}` - Update the activity file's `timestamp`; nothing else can be set, and `400` for any other field
