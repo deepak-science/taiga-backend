@@ -19,7 +19,19 @@ var (
 	ErrUnreadableFile = errors.New("not a readable activity file (FIT, TCX or Endomondo JSON)")
 	// ErrUnsupportedActivity means the file decodes but isn't a single-session activity.
 	ErrUnsupportedActivity = errors.New("unsupported activity")
+	// ErrMultiSession is the ErrUnsupportedActivity of a FIT file with more than one session.
+	ErrMultiSession = errors.New("multi-session activity")
 )
+
+type multiSessionError struct{ sessions int }
+
+func (e multiSessionError) Error() string {
+	return fmt.Sprintf("%v: the file has %d sessions and multi-sport activities aren't supported yet", ErrUnsupportedActivity, e.sessions)
+}
+
+func (e multiSessionError) Is(target error) bool {
+	return target == ErrUnsupportedActivity || target == ErrMultiSession
+}
 
 func summarise(sesh *mesgdef.Session) *RunSummary {
 
@@ -123,7 +135,7 @@ func ReadActivity(activity *filedef.Activity) (*Run, error) {
 	case n == 0:
 		return nil, fmt.Errorf("%w: the file has no session", ErrUnsupportedActivity)
 	case n > 1:
-		return nil, fmt.Errorf("%w: the file has %d sessions and multi-sport activities aren't supported yet", ErrUnsupportedActivity, n)
+		return nil, multiSessionError{sessions: n}
 	}
 	onlySession := activity.Sessions[0]
 	summary := summarise(onlySession)

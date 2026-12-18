@@ -15,6 +15,7 @@ type ActivityFile struct {
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	UserID       *int32             `json:"user_id"`
+	ParseFailure *string            `json:"parse_failure"`
 }
 
 type CliSession struct {

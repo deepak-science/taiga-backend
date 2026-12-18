@@ -15,8 +15,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// readRun parses an activity file's stored content.
+// readRun parses an activity file's stored content, and records why on the file when that can't succeed.
 func (m *storeModel) readRun(ctx context.Context, activityFileID int32, userToken *tokens.UserToken, fileRepo filerepo.FileRepo) (*workouts.Run, error) {
+	run, err := m.parseFile(ctx, activityFileID, userToken, fileRepo)
+	if err != nil {
+		m.noteParseFailure(ctx, activityFileID, err, userToken)
+	}
+	return run, err
+}
+
+func (m *storeModel) parseFile(ctx context.Context, activityFileID int32, userToken *tokens.UserToken, fileRepo filerepo.FileRepo) (*workouts.Run, error) {
 	content, err := m.GetActivityFileContent(ctx, activityFileID, userToken, fileRepo)
 	if err != nil {
 		log.Printf("Could not get activity file content: %v", err)
@@ -86,6 +94,9 @@ func (m *storeModel) CreateWorkoutFromActivityFile(ctx context.Context, activity
 			return err
 		}
 		if err := storeDerived(ctx, q, saved.ID, run, userToken); err != nil {
+			return err
+		}
+		if err := clearParseFailure(ctx, q, activityFileID, userToken); err != nil {
 			return err
 		}
 		saved, err = storeFigures(ctx, q, saved.ID, run, userToken)
@@ -195,6 +206,9 @@ func (m *storeModel) rebuild(ctx context.Context, workout *Workout, corrections 
 			}
 		}
 		if err := storeDerived(ctx, q, workout.ID, run, userToken); err != nil {
+			return err
+		}
+		if err := clearParseFailure(ctx, q, *workout.ActivityFileID, userToken); err != nil {
 			return err
 		}
 		updated, err = storeFigures(ctx, q, workout.ID, run, userToken)
