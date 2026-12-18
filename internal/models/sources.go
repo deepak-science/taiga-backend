@@ -197,8 +197,8 @@ func (m *storeModel) DisconnectSource(ctx context.Context, id int32, userToken *
 var errNoConnection = fmt.Errorf("no such source connection: %w", sql.ErrNoRows)
 
 // ErrSourceSuperseded means the connection no longer has the tokens a sync read: it was connected again, or disconnected, while the sync ran.
-// The sync should stop quietly; connecting again queued a sync of its own.
-var ErrSourceSuperseded = errors.New("the source was connected again while this sync ran")
+// The sync should stop without recording anything on the connection; Manager.Sync then makes one more pass over whatever is stored now, since a reconnect can't queue a sync while this one runs (idx_jobs_pending).
+var ErrSourceSuperseded = errors.New("the source was connected again or disconnected while this sync ran")
 
 // SetSourceCredentials saves refreshed tokens over conn.Credentials, and only over them, then makes them conn's.
 func (m *storeModel) SetSourceCredentials(ctx context.Context, conn *SourceConnection, credentials string, userToken *tokens.UserToken) error {
