@@ -650,6 +650,51 @@ func TestARefreshIsKeptWhenCOROSThenFails(t *testing.T) {
 	assert.Len(t, a.workouts(alice), 1)
 }
 
+func TestConnectingAgainDuringASyncKeepsTheNewConnection(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+	a.fake.Add(a.run(1, time.Hour))
+
+	// Partway through the next sync the user connects again, and COROS ends the old grant, so the old session's next call is turned away.
+	a.fake.OnList = func() {
+		a.fake.RevokeAll()
+		a.connect(alice)
+	}
+	a.syncAgain(alice)
+
+	conn := a.sources(alice).Connections[0]
+	assert.False(t, conn.NeedsReconnect, "the old session's refusal isn't the new connection's")
+	assert.Empty(t, conn.LastError)
+	assert.Len(t, a.workouts(alice), 1, "the new tokens synced in the same job")
+	status, body := alice.get("/jobs?state=dead")
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, "[]", string(body))
+}
+
+func TestOldTokensAreNotSavedOverNewOnes(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	old, user := a.connection(alice)
+	a.connect(alice)
+	current, _ := a.connection(alice)
+	require.NotEqual(t, old.Credentials, current.Credentials)
+
+	assert.ErrorIs(t, a.m.SetSourceCredentials(t.Context(), old, "refreshed from the old grant", user), models.ErrSourceSuperseded)
+	assert.ErrorIs(t, a.m.FailSourceSync(t.Context(), old, "turned away", true, user), models.ErrSourceSuperseded)
+	after, _ := a.connection(alice)
+	assert.Equal(t, current.Credentials, after.Credentials)
+	assert.False(t, after.NeedsReconnect)
+	assert.Empty(t, after.LastError)
+
+	// The connection's own tokens are saved, and become what the next save has to match.
+	require.NoError(t, a.m.SetSourceCredentials(t.Context(), after, "refreshed", user))
+	assert.Equal(t, "refreshed", after.Credentials)
+	require.NoError(t, a.m.SetSourceCredentials(t.Context(), after, "refreshed again", user))
+}
+
 // stubSource is a source that lists what it's given and hands over files as told.
 type stubSource struct {
 	activities []coros.Activity

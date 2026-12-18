@@ -109,7 +109,8 @@ type Querier interface {
 	// Every user's tracked workouts that ended by the cutoff and have no reading from the source, newest first.
 	// One whose last fetch died waits for a retry through /jobs, so an outage doesn't queue it again every sweep; one with a fetch pending is left out so it doesn't use up the limit.
 	EnqueueWeatherDue(ctx context.Context, arg *EnqueueWeatherDueParams) (int64, error)
-	FailSourceSync(ctx context.Context, arg *FailSourceSyncParams) error
+	// Only while the connection still has the failed sync's tokens: a fault from before connecting again isn't the new connection's.
+	FailSourceSync(ctx context.Context, arg *FailSourceSyncParams) (int64, error)
 	FinishJob(ctx context.Context, arg *FinishJobParams) error
 	FinishSourceSync(ctx context.Context, arg *FinishSourceSyncParams) error
 	// The earliest start in [window_from, window_to), excluded workouts included since they're still listed; no rows when the window is empty.
@@ -252,7 +253,8 @@ type Querier interface {
 	SetRouteRepresentative(ctx context.Context, arg *SetRouteRepresentativeParams) error
 	// For an activity dealt with before the sport code was kept.
 	SetSourceActivitySportType(ctx context.Context, arg *SetSourceActivitySportTypeParams) error
-	SetSourceCredentials(ctx context.Context, arg *SetSourceCredentialsParams) error
+	// Only over the tokens the sync last saw: connecting again meanwhile replaced them, and the new ones are kept.
+	SetSourceCredentials(ctx context.Context, arg *SetSourceCredentialsParams) (int64, error)
 	// An import's stretch that differs from the account's of the same name and source; its efforts are deleted first and timed again.
 	SetStretchShape(ctx context.Context, arg *SetStretchShapeParams) error
 	SetStretchSourceWorkout(ctx context.Context, arg *SetStretchSourceWorkoutParams) error

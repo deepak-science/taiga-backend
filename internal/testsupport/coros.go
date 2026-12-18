@@ -44,6 +44,8 @@ type FakeCOROS struct {
 	Down bool
 	// FailDownloads makes every file link answer 500, after it was issued and counted.
 	FailDownloads bool
+	// OnList, when set, runs once as the list tool is next called, before it answers: a way in partway through a sync.
+	OnList func()
 	// PlainList sends the list as plain text. COROS sends it as a JSON string, quotes and escapes included, and so does the fake unless this is set.
 	PlainList bool
 
@@ -301,6 +303,13 @@ type fakeListArgs struct {
 
 // list answers in the wording COROS's server used in November 2026.
 func (f *FakeCOROS) list(_ context.Context, _ *mcp.CallToolRequest, args fakeListArgs) (*mcp.CallToolResult, any, error) {
+	f.mu.Lock()
+	hook := f.OnList
+	f.OnList = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ListCalls++

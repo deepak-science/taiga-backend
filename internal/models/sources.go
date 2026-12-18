@@ -196,21 +196,42 @@ func (m *storeModel) DisconnectSource(ctx context.Context, id int32, userToken *
 
 var errNoConnection = fmt.Errorf("no such source connection: %w", sql.ErrNoRows)
 
-func (m *storeModel) SetSourceCredentials(ctx context.Context, id int32, credentials string, userToken *tokens.UserToken) error {
+// ErrSourceSuperseded means the connection no longer has the tokens a sync read: it was connected again, or disconnected, while the sync ran.
+// The sync should stop quietly; connecting again queued a sync of its own.
+var ErrSourceSuperseded = errors.New("the source was connected again while this sync ran")
+
+// SetSourceCredentials saves refreshed tokens over conn.Credentials, and only over them, then makes them conn's.
+func (m *storeModel) SetSourceCredentials(ctx context.Context, conn *SourceConnection, credentials string, userToken *tokens.UserToken) error {
 	q, err := m.store.GetQuerier()
 	if err != nil {
 		return err
 	}
-	return q.SetSourceCredentials(ctx, &db.SetSourceCredentialsParams{ID: id, UserID: userToken.ID, Credentials: credentials})
+	n, err := q.SetSourceCredentials(ctx, &db.SetSourceCredentialsParams{ID: conn.ID, UserID: userToken.ID, Credentials: credentials, Was: conn.Credentials})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSourceSuperseded
+	}
+	conn.Credentials = credentials
+	return nil
 }
 
 // FailSourceSync records why a sync failed; needsReconnect stops further syncs until the user connects again.
-func (m *storeModel) FailSourceSync(ctx context.Context, id int32, reason string, needsReconnect bool, userToken *tokens.UserToken) error {
+// It's ErrSourceSuperseded, recording nothing, once the connection no longer has conn's tokens.
+func (m *storeModel) FailSourceSync(ctx context.Context, conn *SourceConnection, reason string, needsReconnect bool, userToken *tokens.UserToken) error {
 	q, err := m.store.GetQuerier()
 	if err != nil {
 		return err
 	}
-	return q.FailSourceSync(ctx, &db.FailSourceSyncParams{ID: id, UserID: userToken.ID, LastError: reason, NeedsReconnect: needsReconnect})
+	n, err := q.FailSourceSync(ctx, &db.FailSourceSyncParams{ID: conn.ID, UserID: userToken.ID, LastError: reason, NeedsReconnect: needsReconnect, Credentials: conn.Credentials})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSourceSuperseded
+	}
+	return nil
 }
 
 // EnqueueSyncSource queues a sync of the user's sources now, in place of one waiting on a backoff or dead; one already running is left to finish.
@@ -402,7 +423,8 @@ windows:
 	if problem := cmp.Or(res.DetailProblem, res.MatchProblem); problem != "" {
 		// Said on the connection without failing the job: a job that dies stops the hourly syncs, and the activities themselves are coming in.
 		// Past the deadline, which may be what kept the figures from coming.
-		if err := q.FailSourceSync(context.WithoutCancel(ctx), &db.FailSourceSyncParams{ID: conn.ID, UserID: userToken.ID, LastError: problem}); err != nil {
+		// Not recorded on a connection made again meanwhile (no row changes), which has its own sync coming.
+		if _, err := q.FailSourceSync(context.WithoutCancel(ctx), &db.FailSourceSyncParams{ID: conn.ID, UserID: userToken.ID, LastError: problem, Credentials: conn.Credentials}); err != nil {
 			return res, err
 		}
 	}
