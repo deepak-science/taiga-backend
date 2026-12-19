@@ -18,9 +18,9 @@ jobs:
         run: scripts/check-attribution.sh self-test
       - name: Commit messages
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: scripts/check-attribution.sh commits "origin/$BASE_REF..$HEAD_SHA"
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-attribution.sh commits "$BASE..$HEAD"
       - name: PR description
         env:
           BODY: ${{ github.event.pull_request.body }}

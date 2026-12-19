@@ -20,8 +20,10 @@ scan() {
 }
 
 check_commits() {
-	local range=${1:?usage: check-attribution.sh commits <rev-range>} bad=0 sha
-	for sha in $(git rev-list "$range"); do
+	local range=${1:?usage: check-attribution.sh commits <rev-range>} bad=0 sha shas
+	# Its own assignment, so a range git can't resolve fails the check instead of passing an empty list.
+	shas=$(git rev-list "$range") || return 1
+	for sha in $shas; do
 		git log -1 --format=%B "$sha" | scan "commit ${sha:0:12}" || bad=1
 	done
 	return "$bad"
@@ -90,6 +92,10 @@ self_test() {
 	bad_sha=$(g rev-parse HEAD)
 	if ! (cd "$repo" && check_commits HEAD~2..HEAD~1); then
 		echo "self-test: refused a clean commit" >&2
+		fail=1
+	fi
+	if (cd "$repo" && check_commits nope..HEAD 2>/dev/null); then
+		echo "self-test: passed a range git can't resolve" >&2
 		fail=1
 	fi
 	if out=$(cd "$repo" && check_commits HEAD~2..HEAD 2>&1); then
