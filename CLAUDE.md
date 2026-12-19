@@ -487,6 +487,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 - There's no Nix binary cache step: uploading every build cost about 3½ minutes a run, more than it saved. Only `.#go-cache` is kept, through `actions/cache` (`nix copy` to and from a `file://` store), and saved only when the restore missed.
 - `ci.yml` skips pushes that only touch Markdown, `docs/` or `LICENSE*` (tag pushes always run); `[skip ci]` in the head commit skips any push. `gh workflow run ci --ref <branch>` runs it by hand (an empty commit doesn't: it touches no paths, so the docs-only skip drops it).
 - `commits.yml` checks PR commit subjects and titles are conventional commits.
+- `attribution.yml` refuses AI attribution lines (a Claude or Anthropic `Co-Authored-By`, `Claude-Session:`, "Generated with Claude Code", claude.ai/code links) in a PR's commits and description, via `scripts/check-attribution.sh` (`commits <range>`, `body`, `self-test`); it needs no Nix.
 - `seal.yml` is a manually-triggered hanko release workflow.
 
 ### Docker Deployment
