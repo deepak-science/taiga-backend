@@ -66,8 +66,12 @@ self_test() {
 			fail=1
 		fi
 	done
-	if ! printf 'Summary\n\nline two\n%s\n' "${bad_samples[5]}" | check_body 2>&1 >/dev/null | grep -q 'PR description:4:'; then
-		echo "self-test: body check doesn't name the line" >&2
+	local out
+	if out=$(printf 'Summary\n\nline two\n%s\n' "${bad_samples[5]}" | check_body 2>&1); then
+		echo "self-test: body check passed a generated-with line" >&2
+		fail=1
+	elif [[ $out != *"PR description:4:"* ]]; then
+		echo "self-test: body check doesn't name the line: $out" >&2
 		fail=1
 	fi
 
@@ -80,7 +84,7 @@ self_test() {
 	g init -q
 	g commit -q --allow-empty -m "chore: base"
 	g commit -q --allow-empty -m "feat: good" -m "Mentions Claude in passing."
-	local good_sha bad_sha out
+	local good_sha bad_sha
 	good_sha=$(g rev-parse HEAD)
 	g commit -q --allow-empty -m "fix: bad" -m "${bad_samples[0]}"
 	bad_sha=$(g rev-parse HEAD)
