@@ -94,13 +94,15 @@ WHERE
   id = $1
   AND user_id = $2;
 
--- name: SetSourceCredentials :exec
+-- name: SetSourceCredentials :execrows
+-- Only over the tokens the sync last saw: connecting again meanwhile replaced them, and the new ones are kept.
 UPDATE source_connections
 SET
   credentials = $3
 WHERE
   id = $1
-  AND user_id = $2;
+  AND user_id = $2
+  AND credentials = sqlc.arg(was);
 
 -- name: FinishSourceSync :exec
 UPDATE source_connections
@@ -113,14 +115,16 @@ WHERE
   id = $1
   AND user_id = $2;
 
--- name: FailSourceSync :exec
+-- name: FailSourceSync :execrows
+-- Only while the connection still has the failed sync's tokens: a fault from before connecting again isn't the new connection's.
 UPDATE source_connections
 SET
   last_error = $3,
   needs_reconnect = $4
 WHERE
   id = $1
-  AND user_id = $2;
+  AND user_id = $2
+  AND credentials = sqlc.arg(credentials);
 
 -- name: GetSourceActivity :one
 SELECT

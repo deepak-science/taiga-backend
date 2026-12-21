@@ -321,7 +321,7 @@ func (q *Queries) EnqueueSyncSource(ctx context.Context, arg *EnqueueSyncSourceP
 	return err
 }
 
-const failSourceSync = `-- name: FailSourceSync :exec
+const failSourceSync = `-- name: FailSourceSync :execrows
 UPDATE source_connections
 SET
   last_error = $3,
@@ -329,6 +329,7 @@ SET
 WHERE
   id = $1
   AND user_id = $2
+  AND credentials = $5
 `
 
 type FailSourceSyncParams struct {
@@ -336,16 +337,22 @@ type FailSourceSyncParams struct {
 	UserID         int32  `json:"user_id"`
 	LastError      string `json:"last_error"`
 	NeedsReconnect bool   `json:"needs_reconnect"`
+	Credentials    string `json:"credentials"`
 }
 
-func (q *Queries) FailSourceSync(ctx context.Context, arg *FailSourceSyncParams) error {
-	_, err := q.db.Exec(ctx, failSourceSync,
+// Only while the connection still has the failed sync's tokens: a fault from before connecting again isn't the new connection's.
+func (q *Queries) FailSourceSync(ctx context.Context, arg *FailSourceSyncParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failSourceSync,
 		arg.ID,
 		arg.UserID,
 		arg.LastError,
 		arg.NeedsReconnect,
+		arg.Credentials,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const finishSourceSync = `-- name: FinishSourceSync :exec
@@ -1068,24 +1075,35 @@ func (q *Queries) SetSourceActivitySportType(ctx context.Context, arg *SetSource
 	return err
 }
 
-const setSourceCredentials = `-- name: SetSourceCredentials :exec
+const setSourceCredentials = `-- name: SetSourceCredentials :execrows
 UPDATE source_connections
 SET
   credentials = $3
 WHERE
   id = $1
   AND user_id = $2
+  AND credentials = $4
 `
 
 type SetSourceCredentialsParams struct {
 	ID          int32  `json:"id"`
 	UserID      int32  `json:"user_id"`
 	Credentials string `json:"credentials"`
+	Was         string `json:"was"`
 }
 
-func (q *Queries) SetSourceCredentials(ctx context.Context, arg *SetSourceCredentialsParams) error {
-	_, err := q.db.Exec(ctx, setSourceCredentials, arg.ID, arg.UserID, arg.Credentials)
-	return err
+// Only over the tokens the sync last saw: connecting again meanwhile replaced them, and the new ones are kept.
+func (q *Queries) SetSourceCredentials(ctx context.Context, arg *SetSourceCredentialsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSourceCredentials,
+		arg.ID,
+		arg.UserID,
+		arg.Credentials,
+		arg.Was,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertCOROSMetadata = `-- name: UpsertCOROSMetadata :exec

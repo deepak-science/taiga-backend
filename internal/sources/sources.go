@@ -261,7 +261,23 @@ func (g *Manager) revoke(ctx context.Context, conn *models.SourceConnection) err
 
 // Sync brings the user's new COROS activities in. A user with no connection, or one waiting to be reconnected, has nothing to do.
 // A grant COROS has ended is recorded on the connection for the user to see, and isn't an error: trying again can't help.
+// A connection made again while the sync runs keeps its own tokens: the sync stops, and syncs once more with them.
 func (g *Manager) Sync(ctx context.Context, fileRepo filerepo.FileRepo, userToken *tokens.UserToken) (*models.SyncResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
+	res, err := g.syncConnection(ctx, fileRepo, userToken)
+	// Connecting again couldn't queue a sync while this one held the job (idx_jobs_pending), so the new tokens get theirs now, within the same deadline.
+	if errors.Is(err, models.ErrSourceSuperseded) && ctx.Err() == nil {
+		res, err = g.syncConnection(ctx, fileRepo, userToken)
+	}
+	if errors.Is(err, models.ErrSourceSuperseded) {
+		return &models.SyncResult{}, nil
+	}
+	return res, err
+}
+
+// syncConnection is one pass of Sync over the connection as stored now; it's ErrSourceSuperseded, with nothing recorded on the connection, once that has been replaced or removed.
+func (g *Manager) syncConnection(ctx context.Context, fileRepo filerepo.FileRepo, userToken *tokens.UserToken) (*models.SyncResult, error) {
 	conn, err := g.m.SourceConnectionByKind(ctx, coros.Kind, userToken)
 	if models.IsNotFound(err) {
 		return &models.SyncResult{}, nil
@@ -272,19 +288,25 @@ func (g *Manager) Sync(ctx context.Context, fileRepo filerepo.FileRepo, userToke
 	if conn.NeedsReconnect {
 		return &models.SyncResult{}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
-	defer cancel()
 
 	started := time.Now()
 	res, err := g.sync(ctx, conn, fileRepo, userToken)
-	recordSync(err, time.Since(started), res)
 	if err == nil {
+		recordSync(nil, time.Since(started), res)
 		log.Printf("sources: synced user %d with COROS: %+v", userToken.ID, *res)
 		return res, nil
 	}
 	gone := errors.Is(err, coros.ErrAuthorization)
 	// Recorded past the deadline that may be what failed the sync.
-	if failErr := g.m.FailSourceSync(context.WithoutCancel(ctx), conn.ID, err.Error(), gone, userToken); failErr != nil {
+	failErr := g.m.FailSourceSync(context.WithoutCancel(ctx), conn, err.Error(), gone, userToken)
+	if errors.Is(err, models.ErrSourceSuperseded) || errors.Is(failErr, models.ErrSourceSuperseded) {
+		// The old tokens' failure isn't the new connection's to show.
+		recordSync(models.ErrSourceSuperseded, time.Since(started), res)
+		log.Printf("sources: user %d's COROS connection was replaced or removed during a sync; stopped it: %v", userToken.ID, err)
+		return res, models.ErrSourceSuperseded
+	}
+	recordSync(err, time.Since(started), res)
+	if failErr != nil {
 		return nil, errors.Join(err, failErr)
 	}
 	if gone {
@@ -297,7 +319,9 @@ func (g *Manager) Sync(ctx context.Context, fileRepo filerepo.FileRepo, userToke
 // recordSync counts a sync by outcome; a failed one still counts what it got through, and the files it spent.
 func recordSync(err error, took time.Duration, res *models.SyncResult) {
 	outcome := "done"
-	if errors.Is(err, coros.ErrAuthorization) {
+	if errors.Is(err, models.ErrSourceSuperseded) {
+		outcome = "superseded"
+	} else if errors.Is(err, coros.ErrAuthorization) {
 		outcome = "needs_reconnect"
 	} else if err != nil {
 		outcome = "failed"
@@ -332,7 +356,7 @@ func (g *Manager) sync(ctx context.Context, conn *models.SourceConnection, fileR
 			return nil
 		}
 		token = fresh
-		return g.m.SetSourceCredentials(context.WithoutCancel(ctx), conn.ID, g.seal(fresh), userToken)
+		return g.m.SetSourceCredentials(context.WithoutCancel(ctx), conn, g.seal(fresh), userToken)
 	}
 	// Past the deadline too: a refresh cut off after COROS answered would spend the token and keep nothing.
 	fresh, err := g.coros.Refresh(context.WithoutCancel(ctx), client, token)

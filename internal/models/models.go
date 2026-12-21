@@ -73,8 +73,8 @@ type Model interface {
 	SourceConnection(ctx context.Context, id int32, userToken *tokens.UserToken) (*SourceConnection, error)
 	SourceConnectionByKind(ctx context.Context, kind string, userToken *tokens.UserToken) (*SourceConnection, error)
 	DisconnectSource(ctx context.Context, id int32, userToken *tokens.UserToken) error
-	SetSourceCredentials(ctx context.Context, id int32, credentials string, userToken *tokens.UserToken) error
-	FailSourceSync(ctx context.Context, id int32, reason string, needsReconnect bool, userToken *tokens.UserToken) error
+	SetSourceCredentials(ctx context.Context, conn *SourceConnection, credentials string, userToken *tokens.UserToken) error
+	FailSourceSync(ctx context.Context, conn *SourceConnection, reason string, needsReconnect bool, userToken *tokens.UserToken) error
 	EnqueueSyncSource(ctx context.Context, now time.Time, userToken *tokens.UserToken) error
 	EnqueueSourceSyncsDue(ctx context.Context, now time.Time) (int64, error)
 	SyncSource(ctx context.Context, conn *SourceConnection, src ActivitySource, fileRepo filerepo.FileRepo, now time.Time, userToken *tokens.UserToken) (*SyncResult, error)

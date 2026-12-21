@@ -21,7 +21,7 @@ Go's runtime (`go_*`) and the process (`process_*`) come with the client library
 | `taiga_job_duration_seconds` | histogram | `kind`, `outcome` | Each job run; `outcome` is `done`, `retried` or `dead` |
 | `taiga_jobs` | gauge | `kind`, `state` | The `jobs` table at the scrape, every kind and state given even at 0 |
 | `taiga_jobs_oldest_due_seconds` | gauge | `kind` | How long the longest-waiting job of that kind that could run now has been due, a running one whose lease ran out counting from then; 0 when none is. One waiting out a retry's backoff isn't counted |
-| `taiga_source_sync_duration_seconds` | histogram | `kind`, `outcome` | Each sync of a connection; `outcome` is `done`, `failed` or `needs_reconnect` (COROS ended the grant) |
+| `taiga_source_sync_duration_seconds` | histogram | `kind`, `outcome` | Each sync of a connection; `outcome` is `done`, `failed`, `needs_reconnect` (COROS ended the grant) or `superseded` (the user connected again, or disconnected, while it ran) |
 | `taiga_source_activities_total` | counter | `kind`, `result` | What syncs did with the activities: `listed`, `imported`, `already_had`, `unreadable`, `waiting`, `detailed`, `matched` (see `models.SyncResult`) |
 | `taiga_source_files_requested_total` | counter | `kind` | Files COROS issued links for, each counting against the day's limit |
 | `taiga_source_daily_files_used` | gauge | `kind` | The busiest user's files in the last 24 hours, read at the scrape |
