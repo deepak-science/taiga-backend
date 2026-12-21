@@ -46,6 +46,53 @@ func (q *Queries) CountDeploymentTotals(ctx context.Context) (*CountDeploymentTo
 	return &i, err
 }
 
+const countFilesWithoutWorkoutByReason = `-- name: CountFilesWithoutWorkoutByReason :many
+SELECT
+  CAST(COALESCE(parse_failure, 'unknown') AS TEXT) AS reason,
+  COUNT(*) AS files
+FROM
+  activity_file
+WHERE
+  NOT EXISTS (
+    SELECT
+      1
+    FROM
+      workouts
+    WHERE
+      workouts.activity_file_id = activity_file.id
+  )
+GROUP BY
+  CAST(COALESCE(parse_failure, 'unknown') AS TEXT)
+ORDER BY
+  reason
+`
+
+type CountFilesWithoutWorkoutByReasonRow struct {
+	Reason string `json:"reason"`
+	Files  int64  `json:"files"`
+}
+
+// A file with no reason failed before reasons were kept, or had its workout deleted.
+func (q *Queries) CountFilesWithoutWorkoutByReason(ctx context.Context) ([]*CountFilesWithoutWorkoutByReasonRow, error) {
+	rows, err := q.db.Query(ctx, countFilesWithoutWorkoutByReason)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*CountFilesWithoutWorkoutByReasonRow{}
+	for rows.Next() {
+		var i CountFilesWithoutWorkoutByReasonRow
+		if err := rows.Scan(&i.Reason, &i.Files); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countStaleWorkouts = `-- name: CountStaleWorkouts :one
 SELECT
   COUNT(*)

@@ -131,7 +131,7 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 - [ ] **Later, from the provider:** an OIDC group or claim (authentik's groups) that grants the role at sign-in, per provider, off by default.
 - [ ] **Disabling an account, and registration at runtime:** both need state the token check doesn't read yet. Deleting an account and everything it owns is its own piece of work: files are shared by hash.
 - [ ] **Replacing the deployment's registration with COROS.**
-- [ ] **Why files failed to parse,** as counts by reason. By user is done; the reason isn't stored yet.
+- [x] **Why files failed to parse,** as counts by reason. By user is done; the reason is stored on the file (`parse_failure`) and counted on `GET /admin/deployment`.
 - [ ] **`taco admin ...`** for the same calls, so the runbook's `kubectl exec` lines go away.
 
 ## M19 — Export, import and backups

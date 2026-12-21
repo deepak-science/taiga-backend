@@ -345,7 +345,7 @@ sources:
 - `DELETE /auth/sessions/{id}` (requires JWT token) - Revoke one; `204`
 
 ### Activity Files API (requires JWT token)
-- `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse
+- `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse. Each carries `parse_failure`, why the last attempt to make or rebuild its workout couldn't read it (`unreadable`, `multi_session`, `unsupported` or `other`; `models.ParseFailure`, never the error's text). It's cleared when a workout is made or rebuilt from the file, and set on a file that has a workout when its last rebuild failed (the workout keeps its previous summary); null for files that failed before this was kept
 - `GET /activity_files/{id}` - Get specific activity file metadata
 - `POST /activity_files` - Upload new activity file (multipart form with `file` and optional `timestamp`); `201` when new, `200` with the existing file when the user already uploaded the same content
 - `PUT /activity_files/{id}` - Update the activity file's `timestamp`; nothing else can be set, and `400` for any other field
@@ -409,7 +409,7 @@ sources:
 ### Admin API (requires JWT token and the admin role; `docs/admin.md`)
 - `GET /auth/me` (any signed-in user) - `{id, email, display_name, admin}`, so the frontend knows whether to show the admin link
 - Everything under `/admin` answers `404` without the role, which is read from the database on each request (`users.is_admin`, or a verified email `auth.admins` lists), and logs who made it. It shows counts, states and errors, never an account's workouts, files or tokens
-- `GET /admin/deployment` (build, processor and migration versions, workouts behind, totals, features, and the queue from `models.MetricsSnapshot`), `GET /admin/accounts` and `POST /admin/accounts`, `DELETE /admin/accounts/{id}/sessions`, `GET /admin/jobs?state=&kind=&user_id=`, `POST /admin/jobs/{id}/retry`, `DELETE /admin/jobs/{id}`, `POST /admin/reprocess` (`{"user_id": N}`, or null for everyone), `GET /admin/sources`
+- `GET /admin/deployment` (build, processor and migration versions, workouts behind, totals, `files_without_workout` and `files_without_workout_by_reason` (counts by `parse_failure`, `unknown` for none recorded), features, and the queue from `models.MetricsSnapshot`), `GET /admin/accounts` and `POST /admin/accounts`, `DELETE /admin/accounts/{id}/sessions`, `GET /admin/jobs?state=&kind=&user_id=`, `POST /admin/jobs/{id}/retry`, `DELETE /admin/jobs/{id}`, `POST /admin/reprocess` (`{"user_id": N}`, or null for everyone), `GET /admin/sources`
 
 ### Jobs API (requires JWT token)
 - `GET /jobs?state=queued|running|done|dead` - The user's 100 newest jobs, optionally in one state; done jobs are pruned after a week

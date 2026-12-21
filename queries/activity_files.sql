@@ -76,3 +76,12 @@ WHERE
   )
 ORDER BY
   timestamp DESC;
+
+-- name: SetActivityFileParseFailure :exec
+-- Not updated_at: that's for what the user changed, and this is derived.
+UPDATE activity_file
+SET
+  parse_failure = sqlc.narg(parse_failure)
+WHERE
+  id = sqlc.arg(id)
+  AND user_id = sqlc.arg(user_id);

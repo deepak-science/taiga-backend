@@ -58,9 +58,10 @@ func TestUnusableFilesAre422WithAReason(t *testing.T) {
 	for name, tc := range map[string]struct {
 		content []byte
 		reason  string
+		code    string
 	}{
-		"junk":        {[]byte("definitely not a FIT file"), "not a readable activity file"},
-		"multi-sport": {testsupport.EncodeMultiSessionFIT(t, routeDay, []testsupport.Split{{Meters: 1000, Seconds: 300}}, 3), "3 sessions"},
+		"junk":        {[]byte("definitely not a FIT file"), "not a readable activity file", "unreadable"},
+		"multi-sport": {testsupport.EncodeMultiSessionFIT(t, routeDay, []testsupport.Split{{Meters: 1000, Seconds: 300}}, 3), "3 sessions", "multi_session"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, af := alice.uploadFile(tc.content)
@@ -75,6 +76,11 @@ func TestUnusableFilesAre422WithAReason(t *testing.T) {
 			var pending []models.ActivityFile
 			require.NoError(t, json.Unmarshal(body, &pending))
 			assert.Contains(t, idsOf(pending), af.ID)
+			for _, p := range pending {
+				if p.ID == af.ID && assert.NotNil(t, p.ParseFailure) {
+					assert.Equal(t, tc.code, *p.ParseFailure)
+				}
+			}
 
 			status, _ = alice.delete(fmt.Sprintf("/activity_files/%d", af.ID))
 			assert.Equal(t, http.StatusNoContent, status)

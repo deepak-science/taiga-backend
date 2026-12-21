@@ -205,6 +205,27 @@ SELECT
       activity_file
   ) AS files;
 
+-- name: CountFilesWithoutWorkoutByReason :many
+-- A file with no reason failed before reasons were kept, or had its workout deleted.
+SELECT
+  CAST(COALESCE(parse_failure, 'unknown') AS TEXT) AS reason,
+  COUNT(*) AS files
+FROM
+  activity_file
+WHERE
+  NOT EXISTS (
+    SELECT
+      1
+    FROM
+      workouts
+    WHERE
+      workouts.activity_file_id = activity_file.id
+  )
+GROUP BY
+  CAST(COALESCE(parse_failure, 'unknown') AS TEXT)
+ORDER BY
+  reason;
+
 -- name: ListSourceConnectionsForAdmin :many
 -- Never the credentials column: an admin sees a connection's state, not its tokens.
 SELECT
