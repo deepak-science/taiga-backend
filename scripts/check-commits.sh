@@ -35,13 +35,13 @@ self_test() {
 	local fail=0 s out repo
 	# Each in a subshell, so the bad flag doesn't leak between samples.
 	for s in "feat: add a thing" "fix(routes)!: drop a field" 'Revert "feat: add a thing"' "fixup! feat: add a thing"; do
-		if ! (check "" "$s" 2>/dev/null && ((!bad))); then
+		if ! (check "" "$s" 2>/dev/null && ((! bad)) ); then
 			echo "self-test: refused: $s" >&2
 			fail=1
 		fi
 	done
 	for s in "add a thing" "feat:add a thing" "feature: add a thing" ""; do
-		if (check "" "$s" 2>/dev/null && ((!bad))); then
+		if (check "" "$s" 2>/dev/null && ((! bad)) ); then
 			echo "self-test: not refused: $s" >&2
 			fail=1
 		fi
@@ -56,7 +56,7 @@ self_test() {
 	g commit -q --allow-empty -m "chore: base"
 	g commit -q --allow-empty -m "feat: good"
 	g commit -q --allow-empty -m "bad subject"
-	range_ok() { (cd "$repo" && check_range "$1" && ((!bad))); }
+	range_ok() { (cd "$repo" && check_range "$1" && ((! bad)) ); }
 	if ! range_ok HEAD~2..HEAD~1; then
 		echo "self-test: refused a valid range" >&2
 		fail=1
