@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -134,6 +135,31 @@ func TestEnvironmentVariables(t *testing.T) {
 	// Defaults should still apply for unset env vars
 	assert.Equal(t, "5432", cfg.Db.Port)
 	assert.Equal(t, "taiga", cfg.Db.Name)
+}
+
+// A file uploaded must import back from the user's export, so the upload cap stays within the import's per-file limit.
+func TestMaxUploadBytesIsBounded(t *testing.T) {
+	clearEnvVars(t)
+	t.Chdir(t.TempDir())
+
+	for value, ok := range map[string]bool{
+		"0":  false,
+		"-1": false,
+		fmt.Sprint(config.MaxImportFileBytes + 1): false,
+		fmt.Sprint(config.MaxImportFileBytes):     true,
+		"1":                                       true,
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("TAIGA_APP_MAX_UPLOAD_BYTES", value)
+			cfg, err := config.Load("config")
+			if !ok {
+				assert.ErrorContains(t, err, "app.max_upload_bytes")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, value, fmt.Sprint(cfg.App.MaxUploadBytes))
+		})
+	}
 }
 
 // A deployment configured only by env must reach keys that have no default.

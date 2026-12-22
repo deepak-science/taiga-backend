@@ -28,13 +28,9 @@ type options struct {
 	maxUploadBytes   int64
 }
 
-// WithMaxUploadBytes caps a POST /activity_files body; config.DefaultMaxUploadBytes unless set.
+// WithMaxUploadBytes caps a POST /activity_files body; config.DefaultMaxUploadBytes unless set, and config.Load holds app.max_upload_bytes within the import's per-file limit.
 func WithMaxUploadBytes(n int64) Option {
-	return func(o *options) {
-		if n > 0 {
-			o.maxUploadBytes = n
-		}
-	}
+	return func(o *options) { o.maxUploadBytes = n }
 }
 
 type Option func(*options)

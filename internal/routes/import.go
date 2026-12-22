@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gitea.deepak.science/deepak/taiga/internal/backup"
+	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
@@ -18,8 +19,8 @@ import (
 // maxImportBytes bounds an import's body, which is streamed and never held whole.
 const maxImportBytes = 2 << 30
 
-// maxImportFileBytes bounds one file in it: uploads are 32MB, and the largest real activity file is a few.
-const maxImportFileBytes = 64 << 20
+// maxImportFileBytes bounds one file in it, and app.max_upload_bytes is held under it; the largest real activity file is a few MB.
+const maxImportFileBytes = config.MaxImportFileBytes
 
 // maxImportDocumentBytes bounds its documents together, which are decoded whole and kept: an export of five years' runs has 1.4MB.
 const maxImportDocumentBytes = 32 << 20

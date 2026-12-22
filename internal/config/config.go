@@ -13,6 +13,9 @@ import (
 // DefaultMaxUploadBytes is app.max_upload_bytes unless set.
 const DefaultMaxUploadBytes = 32 << 20
 
+// MaxImportFileBytes bounds one file in a POST /import, and so app.max_upload_bytes too: anything uploaded must import back from the user's export.
+const MaxImportFileBytes = 64 << 20
+
 // Config represents the application configuration
 type AppConfig struct {
 	Port        string `mapstructure:"port"`
@@ -165,6 +168,10 @@ func Load(filename string) (*Config, error) {
 		oidcFromJSON,
 	))); err != nil {
 		return nil, fmt.Errorf("error unmarshaling config: %w", err)
+	}
+
+	if n := config.App.MaxUploadBytes; n <= 0 || n > MaxImportFileBytes {
+		return nil, fmt.Errorf("app.max_upload_bytes must be between 1 and %d, the import's per-file limit; got %d", MaxImportFileBytes, n)
 	}
 
 	return &config, nil

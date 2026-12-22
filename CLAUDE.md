@@ -270,7 +270,7 @@ app:
   port: "8080"
   environment: "development"
   metrics_port: ""                 # serves GET /metrics on this port when set; never through the API port (docs/metrics.md)
-  max_upload_bytes: 33554432       # the largest POST /activity_files body, form included; 32MiB, as the frontend's nginx allows (env TAIGA_APP_MAX_UPLOAD_BYTES)
+  max_upload_bytes: 33554432       # the largest POST /activity_files body, form included; 32MiB, as the frontend's nginx allows; 1 to 64MiB, the import's per-file limit (env TAIGA_APP_MAX_UPLOAD_BYTES)
 
 auth:
   registration: "open"             # "open" or "closed"; defaults to open only in development
