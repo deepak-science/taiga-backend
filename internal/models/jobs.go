@@ -21,6 +21,9 @@ const (
 	JobRunning = "running"
 	JobDone    = "done"
 	JobDead    = "dead"
+
+	// JobMaxAttempts before a job that keeps failing, or keeps taking its worker down, goes dead.
+	JobMaxAttempts = 5
 )
 
 func timestamptz(t time.Time) pgtype.Timestamptz {
@@ -53,12 +56,20 @@ func (m *storeModel) EnqueueReprocessAll(ctx context.Context, now time.Time, use
 }
 
 // ClaimJob marks the next due job running until leaseUntil; it returns nil with no error when nothing is due.
+// A job whose lease ran out with no attempts left goes dead instead, so input that kills the process can't loop it forever.
 func (m *storeModel) ClaimJob(ctx context.Context, now, leaseUntil time.Time) (*Job, error) {
 	querier, err := m.store.GetQuerier()
 	if err != nil {
 		return nil, err
 	}
-	job, err := querier.ClaimJob(ctx, &db.ClaimJobParams{Now: timestamptz(now), LeaseUntil: timestamptz(leaseUntil)})
+	killed, err := querier.KillExhaustedLeases(ctx, &db.KillExhaustedLeasesParams{Now: timestamptz(now), MaxAttempts: JobMaxAttempts})
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range killed {
+		log.Printf("jobs: job %d (%s) is dead: its lease ran out on attempt %d of %d", j.ID, j.Kind, j.Attempts, JobMaxAttempts)
+	}
+	job, err := querier.ClaimJob(ctx, &db.ClaimJobParams{Now: timestamptz(now), LeaseUntil: timestamptz(leaseUntil), MaxAttempts: JobMaxAttempts})
 	if IsNotFound(err) {
 		return nil, nil
 	}

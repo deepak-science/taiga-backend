@@ -42,7 +42,7 @@ WHERE
     SELECT
       id
     FROM
-      jobs
+      jobs AS due
     WHERE
       (
         state = 'queued'
@@ -51,6 +51,7 @@ WHERE
       OR (
         state = 'running'
         AND lease_until < sqlc.arg(now)
+        AND due.attempts < sqlc.arg(max_attempts)
       )
     ORDER BY
       run_at,
@@ -60,8 +61,26 @@ WHERE
   )
   AND (
     state = 'queued'
-    OR lease_until < sqlc.arg(now)
+    OR (
+      lease_until < sqlc.arg(now)
+      AND attempts < sqlc.arg(max_attempts)
+    )
   )
+RETURNING
+  *;
+
+-- name: KillExhaustedLeases :many
+-- A running job whose lease ran out with no attempts left took its worker down (a crash or an OOM kill) every time, so it goes dead rather than round again.
+UPDATE jobs
+SET
+  state = 'dead',
+  lease_until = NULL,
+  last_error = 'the last attempt never finished (the worker crashed, was killed, or ran past the lease); earlier error: ' || COALESCE(last_error, 'none'),
+  updated_at = sqlc.arg(now)
+WHERE
+  state = 'running'
+  AND lease_until < sqlc.arg(now)
+  AND attempts >= sqlc.arg(max_attempts)
 RETURNING
   *;
 

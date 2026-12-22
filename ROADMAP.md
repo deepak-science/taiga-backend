@@ -132,6 +132,7 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 - [ ] **Disabling an account, and registration at runtime:** both need state the token check doesn't read yet. Deleting an account and everything it owns is its own piece of work: files are shared by hash.
 - [ ] **Replacing the deployment's registration with COROS.**
 - [x] **Why files failed to parse,** as counts by reason. By user is done; the reason is stored on the file (`parse_failure`) and counted on `GET /admin/deployment`.
+- [x] **A job can't take the server down:** a handler's panic is a failed attempt, and a job whose attempts keep killing the process goes dead at the attempt limit instead of being claimed forever (`docs/admin.md`, "Failed, panicked and dead jobs").
 - [ ] **`taco admin ...`** for the same calls, so the runbook's `kubectl exec` lines go away.
 
 ## M19 — Export, import and backups

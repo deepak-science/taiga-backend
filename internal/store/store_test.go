@@ -42,6 +42,30 @@ func TestInTxCommitsOrRollsBack(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestInTxRollsBackOnPanic(t *testing.T) {
+	ctx := context.Background()
+	s := testsupport.NewStore(t)
+
+	assert.PanicsWithValue(t, "boom", func() {
+		_ = s.InTx(ctx, func(q db.Querier) error {
+			if _, err := q.CreateUser(ctx, &db.CreateUserParams{Email: "rolled@example.com", DisplayName: "r"}); err != nil {
+				return err
+			}
+			panic("boom")
+		})
+	})
+
+	// A later write gets the lock, rather than waiting out busy_timeout behind the abandoned transaction.
+	require.NoError(t, s.InTx(ctx, func(q db.Querier) error {
+		_, err := q.CreateUser(ctx, &db.CreateUserParams{Email: "kept@example.com", DisplayName: "k"})
+		return err
+	}))
+	q, err := s.GetQuerier()
+	require.NoError(t, err)
+	_, err = q.SelectEmailPasswordForAuth(ctx, "rolled@example.com")
+	assert.Error(t, err, "the panicked transaction's insert was rolled back")
+}
+
 func TestGetStoreRejectsWhatItCannotOpen(t *testing.T) {
 	_, err := store.GetStore(&config.Config{Db: config.DBConfig{Driver: "oracle"}})
 	assert.ErrorContains(t, err, "oracle")

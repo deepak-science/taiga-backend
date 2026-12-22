@@ -158,6 +158,8 @@ type Querier interface {
 	GetWorkoutSeries(ctx context.Context, arg *GetWorkoutSeriesParams) ([]byte, error)
 	GetWorkoutTrack(ctx context.Context, arg *GetWorkoutTrackParams) ([]byte, error)
 	GetWorkoutsByActivityFile(ctx context.Context, arg *GetWorkoutsByActivityFileParams) ([]*Workout, error)
+	// A running job whose lease ran out with no attempts left took its worker down (a crash or an OOM kill) every time, so it goes dead rather than round again.
+	KillExhaustedLeases(ctx context.Context, arg *KillExhaustedLeasesParams) ([]*Job, error)
 	KillJob(ctx context.Context, arg *KillJobParams) error
 	// Counts and states only: an admin sees how much each account has, never what.
 	ListAccountsForAdmin(ctx context.Context) ([]*ListAccountsForAdminRow, error)
