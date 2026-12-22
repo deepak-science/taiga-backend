@@ -84,3 +84,25 @@ func TestRegistrationCanBeClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterAndLoginLogsLeaveOutTheEmail(t *testing.T) {
+	m := migratedModel(t)
+	srv := httptest.NewServer(routes.New(m, &mockToker{}, getTestFileRepo(), routes.WithRegistration(true)))
+	t.Cleanup(srv.Close)
+	logs := testsupport.CaptureLogs(t)
+
+	resp, err := http.Post(srv.URL+"/auth/register", "application/json", strings.NewReader(`{"email":"new@example.com","display_name":"New","password":"password123"}`))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	resp, err = http.Post(srv.URL+"/auth/tokens", "application/json", strings.NewReader(`{"email":"new@example.com","password":"password123"}`))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	out := logs.String()
+	assert.Contains(t, out, "created user ")
+	assert.NotContains(t, out, "new@example.com")
+	assert.NotContains(t, out, "password123")
+}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitea.deepak.science/deepak/taiga/internal/config"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 )
 
@@ -212,4 +214,32 @@ func TestAuthenticator(t *testing.T) {
 func TestUserTokenFromContextWithoutOne(t *testing.T) {
 	_, err := tokens.UserTokenFromContext(httptest.NewRequest(http.MethodGet, "/", nil).Context())
 	assert.Error(t, err)
+}
+
+func TestRequestLogsLeaveOutTheEmailAndClaims(t *testing.T) {
+	logs := testsupport.CaptureLogs(t)
+	toker := newToker(t, "test", testKey)
+	signed, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	require.NoError(t, err)
+
+	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := tokens.UserTokenFromContext(r.Context())
+		require.NoError(t, err)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, header := range []string{"Bearer " + signed, "Bearer " + sign(t, jwt.SigningMethodPS256, testKey, jwt.MapClaims{"email": "alice@example.com", "id": 7}), ""} {
+		req := httptest.NewRequest(http.MethodGet, "/workouts", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	out := logs.String()
+	assert.Contains(t, out, "user_id=7", "the debug line still says who")
+	assert.Contains(t, out, "token_kind=access")
+	parts := strings.Split(signed, ".")
+	for _, secret := range append([]string{"alice@example.com", "alice", testIssuer, testAudience, signed}, parts...) {
+		assert.NotContains(t, out, secret)
+	}
 }

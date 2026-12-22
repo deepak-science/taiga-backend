@@ -367,3 +367,32 @@ func TestAdminDeployment(t *testing.T) {
 	assert.Equal(t, int64(1), detect)
 	assert.False(t, strings.Contains(string(body), "root@example.com"))
 }
+
+func TestAdminRequestLogsLeaveOutTheEmailAndQueryValues(t *testing.T) {
+	srv, m, toker := newAdminAPI(t)
+	alice := newUserClient(t, srv, m, toker, "alice@example.com")
+	_, err := m.SetAdmin(t.Context(), "alice@example.com", true)
+	require.NoError(t, err)
+	userID := meID(t, alice)
+
+	logs := testsupport.CaptureLogs(t)
+	status, body := alice.get("/admin/jobs?state=dead&kind=detect_routes")
+	require.Equal(t, http.StatusOK, status, string(body))
+
+	out := logs.String()
+	assert.Contains(t, out, fmt.Sprintf("admin: user %d GET /admin/jobs ?kind,state", userID))
+	for _, secret := range []string{"alice@example.com", "dead", "detect_routes", alice.token} {
+		assert.NotContains(t, out, secret)
+	}
+}
+
+func meID(t *testing.T, c *apiClient) int32 {
+	t.Helper()
+	status, body := c.get("/auth/me")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var resp struct {
+		ID int32 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(body, &resp))
+	return resp.ID
+}

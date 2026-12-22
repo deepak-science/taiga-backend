@@ -273,11 +273,11 @@ func postUser(m models.Model) http.HandlerFunc {
 
 		createUserResponse, err := m.CreateUser(ctx, &req)
 		if err != nil {
-			log.Printf("error with request body %v: %v", r.Body, err)
+			log.Printf("error creating a user: %v", err)
 			serverError(w, err)
 			return
 		}
-		log.Printf("created user: {%+v}", createUserResponse)
+		log.Printf("created user %d", createUserResponse.Id)
 
 		w.WriteHeader(http.StatusCreated)
 		w.Header().Add("Content-Type", "application/json")
