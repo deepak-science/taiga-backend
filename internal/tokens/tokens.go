@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -93,12 +94,11 @@ func (tok *rsaToker) EncodeUser(userToken *UserToken) (string, error) {
 			Audience:  []string{tok.audience},
 		},
 	}
-	log.Printf("Exporting claims %+v", claims)
 	token := jwt.NewWithClaims(jwt.SigningMethodPS256, claims)
 
 	signed, err := token.SignedString(tok.privateKey)
 	if err != nil {
-		log.Print(fmt.Errorf("error sadly: %w", err))
+		log.Printf("error signing a token for user %d: %v", userToken.ID, err)
 		return signed, err
 	}
 
@@ -170,20 +170,21 @@ func (tok *rsaToker) Authenticator(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenString := tokenFromHeader(r)
 		if tokenString == "" {
-			log.Print("No valid token found")
+			slog.Debug("request without a bearer token", "path", r.URL.Path)
 			unauthorized(w, r)
 			return
 		}
 
 		userToken, err := tok.DecodeTokenString(tokenString)
 		if err != nil {
-			log.Printf("Error while verifying token: %v", err)
+			slog.Debug("request with a token that didn't verify", "path", r.URL.Path, "error", err)
 			unauthorized(w, r)
 			return
 		}
 
-		// map our verified fields to our context for later
-		log.Printf("Got user with id [%d], email [%s]", userToken.ID, userToken.Email)
+		// map our verified fields to our context for later.
+		// Only the user id and the token's kind are logged, and at debug: never the email, the claims or the token.
+		slog.Debug("authenticated request", "user_id", userToken.ID, "token_kind", "access")
 		// this is the only place we should drop this boy on the context, because it's the only place it's authenticated
 		// we can enforce this to some degree with a non-exported type
 		ctx := context.WithValue(r.Context(), userTokenCtxKey, userToken)
@@ -194,12 +195,8 @@ func (tok *rsaToker) Authenticator(next http.Handler) http.Handler {
 }
 
 func UserTokenFromContext(ctx context.Context) (*UserToken, error) {
-	raw_token := ctx.Value(userTokenCtxKey)
-	log.Println(raw_token)
 	token, ok := ctx.Value(userTokenCtxKey).(*UserToken)
 	if !ok {
-		log.Printf("token: %v", token)
-		log.Printf("ok: %v", ok)
 		return nil, fmt.Errorf("could not extract token from context")
 	}
 	return token, nil

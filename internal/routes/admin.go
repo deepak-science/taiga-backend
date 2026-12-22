@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,10 +79,24 @@ func adminOnly(m models.Model, admins models.Admins) func(http.Handler) http.Han
 				notFoundHandler(w, r)
 				return
 			}
-			log.Printf("admin: user %d (%s) %s %s", userToken.ID, userToken.Email, r.Method, r.URL.RequestURI())
+			log.Printf("admin: user %d %s %s", userToken.ID, r.Method, auditTarget(r.URL))
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// auditTarget is what an admin request's log line says it touched: the path, and the names of its query parameters but never their values.
+func auditTarget(u *url.URL) string {
+	q := u.Query()
+	if len(q) == 0 {
+		return u.EscapedPath()
+	}
+	names := make([]string, 0, len(q))
+	for name := range q {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return u.EscapedPath() + " ?" + strings.Join(names, ",")
 }
 
 func isAdmin(ctx context.Context, m models.Model, admins models.Admins, userID int32) (bool, error) {
