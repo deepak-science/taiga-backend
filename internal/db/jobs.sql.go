@@ -23,7 +23,7 @@ WHERE
     SELECT
       id
     FROM
-      jobs
+      jobs AS due
     WHERE
       (
         state = 'queued'
@@ -32,6 +32,7 @@ WHERE
       OR (
         state = 'running'
         AND lease_until < $2
+        AND due.attempts < $3
       )
     ORDER BY
       run_at,
@@ -41,20 +42,24 @@ WHERE
   )
   AND (
     state = 'queued'
-    OR lease_until < $2
+    OR (
+      lease_until < $2
+      AND attempts < $3
+    )
   )
 RETURNING
   id, user_id, kind, workout_id, state, attempts, run_at, lease_until, last_error, created_at, updated_at
 `
 
 type ClaimJobParams struct {
-	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
-	Now        pgtype.Timestamptz `json:"now"`
+	LeaseUntil  pgtype.Timestamptz `json:"lease_until"`
+	Now         pgtype.Timestamptz `json:"now"`
+	MaxAttempts int32              `json:"max_attempts"`
 }
 
 // The outer state check makes a lost race claim nothing (postgres re-checks it after waiting on the row lock), so no SKIP LOCKED and the same SQL runs on sqlite.
 func (q *Queries) ClaimJob(ctx context.Context, arg *ClaimJobParams) (*Job, error) {
-	row := q.db.QueryRow(ctx, claimJob, arg.LeaseUntil, arg.Now)
+	row := q.db.QueryRow(ctx, claimJob, arg.LeaseUntil, arg.Now, arg.MaxAttempts)
 	var i Job
 	err := row.Scan(
 		&i.ID,
@@ -274,6 +279,59 @@ func (q *Queries) GetJob(ctx context.Context, arg *GetJobParams) (*Job, error) {
 		&i.UpdatedAt,
 	)
 	return &i, err
+}
+
+const killExhaustedLeases = `-- name: KillExhaustedLeases :many
+UPDATE jobs
+SET
+  state = 'dead',
+  lease_until = NULL,
+  last_error = 'the last attempt never finished (the worker crashed, was killed, or ran past the lease); earlier error: ' || COALESCE(last_error, 'none'),
+  updated_at = $1
+WHERE
+  state = 'running'
+  AND lease_until < $1
+  AND attempts >= $2
+RETURNING
+  id, user_id, kind, workout_id, state, attempts, run_at, lease_until, last_error, created_at, updated_at
+`
+
+type KillExhaustedLeasesParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	MaxAttempts int32              `json:"max_attempts"`
+}
+
+// A running job whose lease ran out with no attempts left took its worker down (a crash or an OOM kill) every time, so it goes dead rather than round again.
+func (q *Queries) KillExhaustedLeases(ctx context.Context, arg *KillExhaustedLeasesParams) ([]*Job, error) {
+	rows, err := q.db.Query(ctx, killExhaustedLeases, arg.Now, arg.MaxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Kind,
+			&i.WorkoutID,
+			&i.State,
+			&i.Attempts,
+			&i.RunAt,
+			&i.LeaseUntil,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const killJob = `-- name: KillJob :exec

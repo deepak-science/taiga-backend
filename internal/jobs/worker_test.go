@@ -195,6 +195,100 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	assert.EqualValues(t, 2, again.Attempts)
 }
 
+func TestExpiredLeaseAtMaxAttemptsGoesDead(t *testing.T) {
+	ctx := context.Background()
+	m, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)
+	alice := createUser(t, m, "alice@example.com")
+	legacyWorkout(t, m, repo, alice, testsupport.EncodeFIT(t, start, fourK))
+	_, err := m.EnqueueReprocessAll(ctx, start, alice)
+	require.NoError(t, err)
+
+	// A job whose every attempt takes the worker down, as an OOM kill would.
+	at := start
+	var id int32
+	for attempt := 1; attempt <= jobs.MaxAttempts; attempt++ {
+		claimed, err := m.ClaimJob(ctx, at, at.Add(jobs.Lease))
+		require.NoError(t, err)
+		require.NotNil(t, claimed, "attempt %d", attempt)
+		assert.EqualValues(t, attempt, claimed.Attempts)
+		id = claimed.ID
+		at = at.Add(jobs.Lease + time.Second)
+	}
+
+	again, err := m.ClaimJob(ctx, at, at.Add(jobs.Lease))
+	require.NoError(t, err)
+	assert.Nil(t, again, "no attempts left")
+	job, err := m.Job(ctx, id, alice)
+	require.NoError(t, err)
+	assert.Equal(t, models.JobDead, job.State)
+	assert.EqualValues(t, jobs.MaxAttempts, job.Attempts)
+	assert.False(t, job.LeaseUntil.Valid)
+	require.NotNil(t, job.LastError)
+	assert.Contains(t, *job.LastError, "never finished")
+
+	// Retrying it gives it fresh attempts, as for any dead job.
+	_, err = m.RetryDeadJob(ctx, id, at, alice)
+	require.NoError(t, err)
+	claimed, err := m.ClaimJob(ctx, at, at.Add(jobs.Lease))
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.EqualValues(t, 1, claimed.Attempts)
+}
+
+// panickingModel panics in DetectRoutes, as a parser would on a bad file.
+type panickingModel struct {
+	models.Model
+	panics bool
+}
+
+func (p *panickingModel) DetectRoutes(ctx context.Context, user *tokens.UserToken) error {
+	if p.panics {
+		var nothing *models.Workout
+		_ = nothing.ID // a nil dereference, a runtime panic
+	}
+	return p.Model.DetectRoutes(ctx, user)
+}
+
+func TestPanickingJobFailsWithoutStoppingTheWorker(t *testing.T) {
+	ctx := context.Background()
+	real, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)
+	m := &panickingModel{Model: real, panics: true}
+	alice := createUser(t, m, "alice@example.com")
+	require.NoError(t, m.EnqueueDetectRoutes(ctx, start, alice))
+	w, c := newWorker(m, repo)
+
+	backoff := 30 * time.Second
+	for attempt := 1; attempt <= jobs.MaxAttempts; attempt++ {
+		found, err := w.RunOnce(ctx)
+		require.NoError(t, err)
+		require.True(t, found, "attempt %d", attempt)
+		job := onlyJob(t, m, alice)
+		assert.EqualValues(t, attempt, job.Attempts)
+		require.NotNil(t, job.LastError)
+		assert.Contains(t, *job.LastError, "panic: runtime error: invalid memory address or nil pointer dereference")
+		assert.Contains(t, *job.LastError, "panickingModel).DetectRoutes", "the stack starts at the panic")
+		assert.NotContains(t, *job.LastError, "runtime.gopanic")
+		assert.NotContains(t, *job.LastError, "RunOnce", "the worker's own frames are left out")
+		if attempt < jobs.MaxAttempts {
+			assert.Equal(t, models.JobQueued, job.State, "retried like any failure")
+			c.advance(backoff)
+			backoff *= 2
+		} else {
+			assert.Equal(t, models.JobDead, job.State)
+		}
+	}
+
+	// The same worker still runs the next job.
+	m.panics = false
+	dead := onlyJob(t, m, alice)
+	_, err := m.RetryDeadJob(ctx, dead.ID, c.now(), alice)
+	require.NoError(t, err)
+	found, err := w.RunOnce(ctx)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, models.JobDone, onlyJob(t, m, alice).State)
+}
+
 func TestJobsAreScopedToOwner(t *testing.T) {
 	ctx := context.Background()
 	m, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)

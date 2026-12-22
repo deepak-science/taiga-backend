@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime"
+	"strings"
 	"time"
 
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
@@ -19,7 +21,7 @@ import (
 
 const (
 	// MaxAttempts before a job that keeps failing goes dead.
-	MaxAttempts = 5
+	MaxAttempts = models.JobMaxAttempts
 	// Lease is how long a claimed job may run before another worker may assume this one crashed and claim it again.
 	Lease        = 5 * time.Minute
 	baseBackoff  = 30 * time.Second
@@ -111,7 +113,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 
 	// The wall clock, not w.Now, which tests stand still.
 	started := time.Now()
-	jobErr := w.run(ctx, job)
+	jobErr := w.runRecovering(ctx, job)
 	took := time.Since(started)
 	now = w.Now()
 	switch {
@@ -135,6 +137,51 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 }
 
 var errUnknownKind = errors.New("unknown job kind")
+
+// maxPanicFrames is how much of a panic's stack goes into the job's last_error.
+const maxPanicFrames = 8
+
+// PanicError is a job handler's panic, turned into an ordinary failure so one bad input can't take the server down.
+type PanicError struct {
+	Value any
+	Stack string
+}
+
+func (e *PanicError) Error() string {
+	return fmt.Sprintf("panic: %v\n%s", e.Value, e.Stack)
+}
+
+// runRecovering runs the job, turning a panic into a *PanicError.
+func (w *Worker) runRecovering(ctx context.Context, job *models.Job) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = &PanicError{Value: v, Stack: panicStack()}
+		}
+	}()
+	return w.run(ctx, job)
+}
+
+// panicStack is the stack from the panic site to the handler call, without the runtime's own frames.
+func panicStack() string {
+	pcs := make([]uintptr, 64)
+	// Skips runtime.Callers, panicStack and the deferred func.
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	var b strings.Builder
+	for n := 0; n < maxPanicFrames; {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, ".(*Worker).runRecovering") {
+			break
+		}
+		if !strings.HasPrefix(f.Function, "runtime.") {
+			fmt.Fprintf(&b, "  %s (%s:%d)\n", f.Function, f.File, f.Line)
+			n++
+		}
+		if !more {
+			break
+		}
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
 
 func (w *Worker) run(ctx context.Context, job *models.Job) error {
 	// Jobs act for their owner, so every query stays scoped to that user.

@@ -37,6 +37,15 @@ All behind a JWT, and `404` for anyone without the role, so the surface doesn't 
 - `POST /admin/reprocess` - `{"user_id": N}` queues reprocessing of one account's file-backed workouts, `{"user_id": null}` every account's; `202` with `{enqueued}`, `422` for an unknown account
 - `GET /admin/sources` - `{connections, clients}`: every connection's state, `{id, user_id, email, kind, client_id, created_at, synced_through, last_synced_at, last_error, needs_reconnect, activities, files_today, files_limit}` (`files_today` against COROS's daily allowance), and the deployment's registrations with each source, `{id, kind, issuer, redirect_uri, created_at}`. Never the sealed credentials or the registration's secret
 
+## Failed, panicked and dead jobs
+
+A job that fails is retried with backoff (30s, doubling) and goes `dead` on its fifth attempt, or at once for an error a retry can't fix (an unreadable file, a missing workout). Two failures that used to take the server down end the same way:
+
+- A handler that panics (a parser on a bad file, in `process_workout`, `sync_source` or `detect_routes`) is caught by the worker and counted as a failed attempt. Its `last_error` starts `panic: ` with the panic value, then the stack from the panic site to the handler, a frame a line; the server log has the same once per attempt. It's retried like any failure, so a panic that repeats goes dead after five
+- A job whose attempt never finishes, because the process crashed or was OOM-killed, keeps its lease until it runs out and is then claimed again. One already on its fifth attempt goes `dead` instead, with `last_error` "the last attempt never finished (...); earlier error: ..." keeping what the attempt before it reported, so input that kills the process can't loop it
+
+Either shows up in `taco admin jobs` (`GET /admin/jobs?state=dead`) and in the account's own `/jobs`. Once the cause is fixed, `taco admin retry-job <id>` (`POST /admin/jobs/{id}/retry`) gives it five fresh attempts; `taco admin drop-job <id>` (`DELETE /admin/jobs/{id}`) drops it, for work that has nothing left to do or a newer job already covers.
+
 ## Not yet
 
 - Disabling an account, and opening or closing registration at runtime: both need state the token check doesn't read today
