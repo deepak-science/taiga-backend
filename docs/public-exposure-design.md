@@ -29,7 +29,7 @@ What keeps strangers out today is the network: being on the LAN or the tailnet. 
 - **Nobody unknown can reach the login.** There's no rate limit anywhere: not in the backend's middleware (`internal/server/server.go`: Logger, metrics, Recoverer, RequestID, a 30s timeout), not in nginx, not on the IngressRoute. `POST /auth/tokens` runs bcrypt at cost 11 for any caller (`internal/models/auth.go`, `hashPassword`), on a pod requesting 25m of CPU.
 - **The client's IP doesn't matter.** The backend has no `RealIP` middleware and no trusted-proxy setting; `r.RemoteAddr` is always nginx's pod. nginx appends `X-Forwarded-For`, but the `internal` entrypoint's Service is `Cluster`, so even Traefik sees only the Flannel address (`docs/traefik-public-entrypoint.md`). Per-client limits and logs have nothing to key on.
 - **nginx is the upload limit.** `client_max_body_size 32m` is set in nginx. The backend's `ParseMultipartForm(32 << 20)` (`internal/routes/activity_files.go`) only sets how much is held in memory, with the rest spooled to a temp file, and there's no `MaxBytesReader` on the upload. `workouts.ReadActivityFile` then reads the whole file into memory with `io.ReadAll` (`internal/workouts/read.go`) in a pod limited to 512Mi.
-- **Logs are for one operator.** `tokens.Authenticator` logs every request's user id and email, `EncodeUser` logs the whole claim set, and `UserTokenFromContext` prints the token struct (`internal/tokens/tokens.go`). chi's `middleware.Logger` logs every full URL, query strings included (the OIDC callback's `code` and `state`).
+- **Logs are for one operator.** `tokens.Authenticator` logs every request's user id and email, `EncodeUser` logs the whole claim set, and `UserTokenFromContext` prints the token struct (`internal/tokens/tokens.go`). chi's `middleware.Logger` logs every full URL, query strings included (the OIDC callback's `code` and `state`), and the `/admin` gate logs the admin's email and the full `RequestURI`, query included, on every call (`internal/routes/admin.go`, `adminOnly`).
 - **Admins reach `/admin` from the same name.** The `/admin` routes answer `404` without the role and log each call (`internal/routes/admin.go`, `docs/admin.md`), which is a sound gate. But on a public name it would be reachable by any stolen admin token from anywhere.
 - **The household is the whole user base.** Registration is closed (`TAIGA_AUTH_REGISTRATION: closed`), the authentik application is limited to the `household` group (`docs/taiga.md`, "Signing in with authentik"), and new accounts come from `useradd`.
 
@@ -44,7 +44,7 @@ What keeps strangers out today is the network: being on the LAN or the tailnet. 
 | Admin | Any of the above, plus `users.is_admin` or a verified email in `auth.admins` | `/admin/*`, read from the database on each request (`docs/admin.md`). |
 | A cron job (M14, not built) | A token made on the account page | Would be a long-lived `cli_sessions` credential on a machine nobody watches. |
 
-The JWT carries only `id` and `email` and is checked by signature and expiry alone (`DecodeTokenString`). Nothing in it ties it to a session, so revoking a CLI session (`DELETE /auth/sessions/{id}`, `DELETE /admin/accounts/{id}/sessions`) leaves that session's last access token working for up to two hours, as `docs/admin.md` already says.
+The JWT carries only `id` and `email` and is checked by signature, expiry, issuer and audience (`DecodeTokenString`, `internal/tokens/tokens.go`); the M4 rename in item 8 depends on those last two. Nothing in it ties it to a session, so revoking a CLI session (`DELETE /auth/sessions/{id}`, `DELETE /admin/accounts/{id}/sessions`) leaves that session's last access token working for up to two hours, as `docs/admin.md` already says.
 
 ### What's held
 
@@ -64,9 +64,15 @@ A token for an account gets all of it in one request: `GET /export` streams ever
    - From logs: today they hold emails and claims but not the tokens. The OIDC token goes to the frontend in the fragment (`oidcCallback`), which isn't sent to servers or logged.
    - From `taco`: a refresh token copied off a laptop works for 90 days from anywhere, and since it doesn't rotate, nobody can tell the copy from the original.
 3. **Upload abuse**, by an account holder or a stolen token:
-   - Size: 32MB at nginx, unbounded at the backend (above). A COROS sync's download goes through the same `AddActivityFile` (`docs/sources.md`).
+   - Size: 32MB at nginx, unbounded at the backend for `POST /activity_files` (above). That's the only path without a backend cap: a COROS download is read through `io.LimitReader` and turned away past 32MB (`maxFileBytes`, `internal/coros/coros.go`), and an import's files are capped at 64MB each (`maxImportFileBytes`).
    - Decompression bombs: none of the readers decompress (`ReadActivityFile` sniffs FIT, `[` or `<`), and Go's `encoding/xml` expands no external entities, so there's no zip or billion-laughs path today. An import is a plain tar whose entries are capped (`maxImportFileBytes` 64MB, documents 32MB, 2GB in all; `internal/routes/import.go`).
-   - Parser crashes: a request's parse is under chi's `Recoverer`, but **the job worker recovers no panic** (`internal/jobs/worker.go`; there's no `recover()` anywhere under `internal/`). A file that makes `muktihari/fit` or a reader panic in a `process_workout` job takes down the whole server. The job's lease runs out after five minutes, the next worker claims it again, and it crashes again. One uploaded file is a crash loop.
+   - Parser crashes: a file uploaded and parsed through `POST /workouts/from-activity-file/{id}` panics under chi's `Recoverer`, makes no workout and queues no job. But **the job worker recovers no panic** (`internal/jobs/worker.go`; there's no `recover()` anywhere under `internal/` or `cmd/`), and three job kinds can meet a poison input:
+     - `process_workout`: reprocessing a file that parsed before, e.g. after a library bump;
+     - `sync_source`: a COROS file parsed in the job;
+     - `detect_routes`: over stored tracks, after every new workout.
+
+     A panic in any of them takes down the whole server.
+   - The loop that follows is unbounded, not capped at `MaxAttempts`. `ClaimJob` (`queries/jobs.sql`) takes back a `running` job whose lease lapsed without looking at `attempts`, and the `MaxAttempts` check in `RunOnce` is never reached when the process dies. So the job is claimed again every five minutes, forever. An OOMKill at the 512Mi limit loops the same way, and `recover` can't catch that.
    - Volume: no per-user quota on files, bytes or jobs. `POST /workouts/reprocess` queues every workout an account has, as often as it's asked.
 4. **Denial of service.** One replica, `Recreate`, 512Mi (`04-backend-deployment.yaml`), so an OOM is an outage. Unauthenticated `POST /auth/device` writes a row and is capped at about 100 waiting (`maxDeviceAuthorizations`): a flood can't fill the database, but while it lasts, real `taco login`s get `429`. Login's bcrypt is the cheapest CPU burn. `/export` and `/import` are exempt from the 30s timeout and hold a connection for as long as they run.
 5. **Enumeration.**
@@ -110,8 +116,10 @@ Each gap says what exists, what's missing, and whether it **blocks** exposure or
 
 ### Uploads and parser isolation
 
-- **Body cap in the backend.** **Blocks.** `http.MaxBytesReader(w, r.Body, 32<<20)` on `POST /activity_files`, so the limit doesn't depend on nginx. Also an `io.LimitReader` in `ReadActivityFile`, which a COROS download reaches without going through nginx.
-- **Panic recovery in the worker.** **Blocks** (and is worth doing now). A `recover` in `Worker.run` that turns a panic into a permanent error (`dead`, with the stack in the log), so a poison file kills its job, not the server.
+- **Body cap in the backend.** **Blocks.** `http.MaxBytesReader(w, r.Body, 32<<20)` on `POST /activity_files`, so the limit doesn't depend on nginx. It's the only path without one: COROS downloads and imports are capped already. An `io.LimitReader` in `ReadActivityFile` would be defence in depth only.
+- **Panic recovery in the worker, and a bound on lapsed leases.** **Blocks** (and is worth doing now).
+  - A `recover` in `Worker.run` that turns a panic into a permanent error (`dead`, with the stack in the log), so a poison file kills its job, not the server.
+  - An OOMKill can't be recovered, so a job whose lease lapsed with `attempts >= MaxAttempts` should go `dead` instead of being claimed again, either in `ClaimJob` or in a sweep just before it.
 - **Fuzzing.** Go native fuzz targets for `ReadFitFile`, `ReadTCXFile` and `ReadEndomondoFile`, seeded with `testsupport.EncodeFIT` and the test files, run for a while in CI. That finds the panics and the inputs that allocate without bound.
 - **Isolation beyond that.** Running the parse in a subprocess with `rlimit`s (memory, CPU seconds) is the strong form. It's an L, and only worth it if fuzzing finds memory blowups that a size cap doesn't stop. Not proposed for the first round.
 
@@ -127,8 +135,8 @@ Each gap says what exists, what's missing, and whether it **blocks** exposure or
 
 ### Request logging and audit trail
 
-- **Stop logging what isn't needed.** **Blocks.** Drop the per-request email and claim logging in `internal/tokens/tokens.go` and the `Println` in `UserTokenFromContext`. Replace chi's `middleware.Logger` with one that logs the route pattern, not the URL, and never the query: the metrics middleware already labels by pattern (`docs/metrics.md`).
-- **An audit trail.** **Blocks, small version first.** Structured log lines (`audit:` prefix, JSON) for sign-in success and failure (method, account id if known, client IP), token and session issued, refreshed and revoked, identity linked and unlinked, export, import, and every admin call (already logged). Plus counters (`taiga_auth_attempts_total{method,outcome}`) for alerting, with no per-user label (`docs/metrics.md`'s rule). A table that users can see ("recent sign-ins" on the account page) can follow.
+- **Stop logging what isn't needed.** **Blocks.** Drop the per-request email and claim logging in `internal/tokens/tokens.go` and the `Println` in `UserTokenFromContext`. Replace chi's `middleware.Logger` with one that logs the route pattern, not the URL, and never the query: the metrics middleware already labels by pattern (`docs/metrics.md`). The `/admin` gate's line (`internal/routes/admin.go`) logs the email and the query too; item 10's `audit:` line replaces it.
+- **An audit trail.** **Blocks, small version first.** Structured log lines (`audit:` prefix, JSON) for sign-in success and failure (method, account id if known, client IP), token and session issued, refreshed and revoked, identity linked and unlinked, export, import, and every admin call. That replaces the `/admin` gate's own log line, which carries the email and the query. Plus counters (`taiga_auth_attempts_total{method,outcome}`) for alerting, with no per-user label (`docs/metrics.md`'s rule). A table that users can see ("recent sign-ins" on the account page) can follow.
 
 ### Secrets
 
@@ -232,9 +240,11 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 
 ### Phase 0 — whatever is decided
 
-- [ ] 1. **Recover panics in the job worker** (backend, S). A `recover` in `Worker.run` makes a panicking job `dead` with its stack logged, so one bad file can't crash-loop the server.
-- [ ] 2. **Cap uploads in the backend** (backend, S). `MaxBytesReader` at 32MB on `POST /activity_files` and an `io.LimitReader` in `ReadActivityFile`, so the limit doesn't depend on nginx and covers COROS downloads.
-- [ ] 3. **Quieter logs** (backend, S). Stop logging emails and claims per request (`internal/tokens`); log the route pattern without the query instead of chi's `Logger`; `GET /health` says "unhealthy" without the error's text.
+- [ ] 1. **Stop poison jobs crash-looping the server** (backend, S–M). The paths are `process_workout`, `sync_source` and `detect_routes`.
+  - A `recover` in `Worker.run` makes a panicking job `dead`, with its stack logged.
+  - A job whose lease lapsed with `attempts >= MaxAttempts` goes `dead` rather than being claimed again, in `ClaimJob` or a sweep before it. That also ends the loop an OOMKill makes.
+- [ ] 2. **Cap uploads in the backend** (backend, S). `MaxBytesReader` at 32MB on `POST /activity_files`, the one path without a backend cap, so the limit doesn't depend on nginx. An `io.LimitReader` in `ReadActivityFile` as defence in depth.
+- [ ] 3. **Quieter logs** (backend, S). Stop logging emails and claims per request (`internal/tokens`), and the admin's email and query in the `/admin` gate until item 10's `audit:` line replaces it; log the route pattern without the query instead of chi's `Logger`; `GET /health` says "unhealthy" without the error's text.
 - [ ] 4. **Dependabot triage** (backend, S). Close #4, #6 and #25 (superseded); review the rest; add `govulncheck` to `nix flake check`.
 - [ ] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404.
 
@@ -276,5 +286,5 @@ If the answer to open question 1 is "stay on the tailnet", phase 0 still stands,
 4. **Passwords on the public name?** With `auth.password_login: false`, sign-in is authentik's alone and credential stuffing moves there (authentik has its own lockout). `useradd` accounts would then need authentik linked first.
 5. **Should admin work from outside at all?** This proposes `/api/admin` on the internal name only.
 6. **Backups off NAS2?** The nightly tars and Longhorn's backups both live at home. Does exposure change how much an offsite copy matters?
-7. **One name or two?** `TAIGA_AUTH_PUBLIC_BASE_URL` is a single value: the OIDC callback, the frontend redirects and COROS's redirect URI all come from it. COROS clients are kept by redirect URI (`models.SourceClient`), so a new name registers a new client the first time someone connects. Keeping `taiga.i.hruday.me` working beside a public name needs that setting to become a list, or the internal name to redirect to the public one.
+7. **One name or two?** `TAIGA_AUTH_PUBLIC_BASE_URL` is a single value: the OIDC callback, the frontend redirects and COROS's redirect URI all come from it. COROS registrations are rows of `source_clients`, keyed by `(kind, issuer, redirect_uri)` (`queries/sources.sql`), so a new name registers a new client the first time someone connects. Keeping `taiga.i.hruday.me` working beside a public name needs that setting to become a list, or the internal name to redirect to the public one.
 8. **The cron token's scope.** Should it be read-only (`taco workouts` in a report) or able to upload (a watch sync script)? That decides whether item 20 needs scopes at all.
