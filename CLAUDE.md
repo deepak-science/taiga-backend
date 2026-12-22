@@ -127,7 +127,7 @@ just update              # nix flake update
 Every commit subject is a [conventional commit](https://www.conventionalcommits.org): `<type>[(scope)][!]: <description>`, type one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `style`, `revert` (e.g. `feat(routes): rename a route`, `docs(roadmap): ...`, `fix!: ...` for a breaking change).
 hanko reads them for the bump (`feat` → minor, `!`/`BREAKING CHANGE` → major, else patch) and git-cliff (`cliff.toml`) groups them into `CHANGELOG.md`; commits from before the switch land under "Other".
 Merge commits are exempt.
-`scripts/check-commits.sh` checks them: the `commits` workflow runs it on every PR's commits and title (a squash merge takes the title), and `just install-hooks` makes it the local `commit-msg` hook.
+`scripts/check-commits.sh` checks them: the `commits` workflow runs it on every PR's commits and title (a squash merge takes the title), and `just install-hooks` makes it the local `commit-msg` hook. `--self-test`, which the workflow runs first, checks its own patterns and that a range git can't resolve fails.
 
 ### Releasing (hanko)
 The project uses [hanko](https://github.com/dmallubhotla/hanko) `seal` to bump

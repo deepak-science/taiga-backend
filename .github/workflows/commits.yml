@@ -14,6 +14,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Self-test
+        run: scripts/check-commits.sh --self-test
       # hanko reads these subjects for the bump and git-cliff for CHANGELOG.md.
       - name: Commit subjects
         env:
