@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/models"
+	"gitea.deepak.science/deepak/taiga/internal/routes"
 	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"gitea.deepak.science/deepak/taiga/internal/weather"
@@ -211,6 +214,49 @@ func TestFileBackedWorkoutsAreNotEditable(t *testing.T) {
 
 	status, body = alice.post(fmt.Sprintf("/workouts/%d/reprocess", workoutID))
 	require.Equal(t, http.StatusOK, status, string(body))
+}
+
+func TestUploadsAreCapped(t *testing.T) {
+	newCapped := func(t *testing.T, opts ...routes.Option) *apiClient {
+		m, repo, toker := testsupport.NewModel(t), testsupport.NewFileRepo(t), testsupport.NewToker(t)
+		srv := httptest.NewServer(routes.New(m, toker, repo, opts...))
+		t.Cleanup(srv.Close)
+		return newUserClient(t, srv, m, toker, "alice@example.com")
+	}
+	upload := func(c *apiClient, content []byte) (int, []byte) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		part, err := mw.CreateFormFile("file", "upload.fit")
+		require.NoError(t, err)
+		_, err = part.Write(content)
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+		req, err := http.NewRequest(http.MethodPost, c.srv.URL+"/activity_files", &buf)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		return c.do(req)
+	}
+
+	t.Run("default", func(t *testing.T) {
+		alice := newCapped(t)
+		status, body := upload(alice, make([]byte, config.DefaultMaxUploadBytes+1))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, status)
+		assert.Contains(t, string(body), "at most 33554432 bytes")
+
+		status, _ = upload(alice, fourKFIT(t))
+		assert.Equal(t, http.StatusCreated, status, "a real file still goes in")
+	})
+
+	t.Run("configured", func(t *testing.T) {
+		alice := newCapped(t, routes.WithMaxUploadBytes(4096))
+		status, body := upload(alice, make([]byte, 4096))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, status, "the form around the file counts too")
+		assert.Contains(t, string(body), "at most 4096 bytes")
+
+		status, af := alice.uploadFile([]byte("a file well under the cap"))
+		assert.Equal(t, http.StatusCreated, status)
+		assert.NotZero(t, af.ID)
+	})
 }
 
 func idsOf(files []models.ActivityFile) []int32 {

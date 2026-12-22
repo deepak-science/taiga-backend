@@ -10,12 +10,17 @@ import (
 	"github.com/spf13/viper"
 )
 
+// DefaultMaxUploadBytes is app.max_upload_bytes unless set.
+const DefaultMaxUploadBytes = 32 << 20
+
 // Config represents the application configuration
 type AppConfig struct {
 	Port        string `mapstructure:"port"`
 	Environment string `mapstructure:"environment"`
 	// Where GET /metrics is served, apart from the API so the frontend's proxy never reaches it; empty for off.
 	MetricsPort string `mapstructure:"metrics_port"`
+	// The largest POST /activity_files body accepted, form included; the frontend's nginx allows the same 32MiB.
+	MaxUploadBytes int64 `mapstructure:"max_upload_bytes"`
 }
 
 type TokensConfig struct {
@@ -115,6 +120,7 @@ func Load(filename string) (*Config, error) {
 	// Set defaults
 	v.SetDefault("app.port", "8080")
 	v.SetDefault("app.environment", "development")
+	v.SetDefault("app.max_upload_bytes", DefaultMaxUploadBytes)
 
 	v.SetDefault("db.driver", "sqlite")
 	v.SetDefault("db.host", "localhost")

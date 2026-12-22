@@ -37,6 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, "taiga", cfg.Db.Name)
 	assert.Equal(t, "disable", cfg.Db.SSLMode)
 	assert.Equal(t, "./data.db", cfg.Db.FilePath)
+	assert.Equal(t, int64(32<<20), cfg.App.MaxUploadBytes)
 }
 
 func TestLoadFullConfig(t *testing.T) {
@@ -108,6 +109,7 @@ func TestEnvironmentVariables(t *testing.T) {
 	t.Setenv("TAIGA_DB_DRIVER", "postgres")
 	t.Setenv("TAIGA_DB_HOST", "env-db-host")
 	t.Setenv("TAIGA_DB_USER", "env-user")
+	t.Setenv("TAIGA_APP_MAX_UPLOAD_BYTES", "1048576")
 
 	// Change to a directory without config files
 	tempDir := t.TempDir()
@@ -128,6 +130,7 @@ func TestEnvironmentVariables(t *testing.T) {
 	assert.Equal(t, "postgres", cfg.Db.Driver)
 	assert.Equal(t, "env-db-host", cfg.Db.Host)
 	assert.Equal(t, "env-user", cfg.Db.User)
+	assert.Equal(t, int64(1<<20), cfg.App.MaxUploadBytes)
 	// Defaults should still apply for unset env vars
 	assert.Equal(t, "5432", cfg.Db.Port)
 	assert.Equal(t, "taiga", cfg.Db.Name)

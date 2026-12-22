@@ -114,6 +114,7 @@ func New(cfg *config.Config, opts ...Option) (*Server, error) {
 	routesHandler := routes.New(m, toker, fileRepo,
 		routes.WithRegistration(registrationOpen),
 		routes.WithPasswordLogin(cfg.Auth.PasswordLogin),
+		routes.WithMaxUploadBytes(cfg.App.MaxUploadBytes),
 		routes.WithOIDC(providers),
 		routes.WithSources(sourceManager),
 		routes.WithAdmins(models.NewAdmins(cfg.Auth.Admins)),

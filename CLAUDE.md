@@ -270,6 +270,7 @@ app:
   port: "8080"
   environment: "development"
   metrics_port: ""                 # serves GET /metrics on this port when set; never through the API port (docs/metrics.md)
+  max_upload_bytes: 33554432       # the largest POST /activity_files body, form included; 32MiB, as the frontend's nginx allows (env TAIGA_APP_MAX_UPLOAD_BYTES)
 
 auth:
   registration: "open"             # "open" or "closed"; defaults to open only in development
@@ -347,7 +348,7 @@ sources:
 ### Activity Files API (requires JWT token)
 - `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse. Each carries `parse_failure`, why the last attempt to make or rebuild its workout couldn't read it (`unreadable`, `multi_session`, `unsupported` or `other`; `models.ParseFailure`, never the error's text). It's cleared when a workout is made or rebuilt from the file, and set on a file that has a workout when its last rebuild failed (the workout keeps its previous summary); null for files that failed before this was kept
 - `GET /activity_files/{id}` - Get specific activity file metadata
-- `POST /activity_files` - Upload new activity file (multipart form with `file` and optional `timestamp`); `201` when new, `200` with the existing file when the user already uploaded the same content
+- `POST /activity_files` - Upload new activity file (multipart form with `file` and optional `timestamp`); `201` when new, `200` with the existing file when the user already uploaded the same content; `413` for a body over `app.max_upload_bytes` (32MiB unless set)
 - `PUT /activity_files/{id}` - Update the activity file's `timestamp`; nothing else can be set, and `400` for any other field
 - `DELETE /activity_files/{id}` - Delete the activity file record (stored content is shared by hash and kept); `409` while workouts still reference it
 - `GET /activity_files/{id}/download` - Download the actual file content
@@ -503,7 +504,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 The application provides a comprehensive API for managing activity files (primarily Garmin FIT files) with secure upload, download, and metadata management.
 
 ### Key Features
-- **Secure file upload** with 32MB size limit and multipart form support
+- **Secure file upload** with a 32MiB body limit (`app.max_upload_bytes`) and multipart form support
 - **Content-addressable storage** using SHA-256 hashes for deduplication
 - **Metadata management** with RFC3339 timestamps and user ownership
 - **User isolation** - users can only access their own files

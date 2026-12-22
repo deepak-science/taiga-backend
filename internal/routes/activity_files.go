@@ -16,12 +16,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func newActivityFileRouter(m models.Model, fileRepo filerepo.FileRepo) http.Handler {
+func newActivityFileRouter(m models.Model, fileRepo filerepo.FileRepo, maxUploadBytes int64) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/", getActivityFilesFunc(m))
 	router.Get("/{activityfileid}", getActivityFileFunc(m))
 	router.Get("/{activityfileid}/download", downloadActivityFileFunc(m, fileRepo))
-	router.Post("/", postActivityFileFunc(m, fileRepo))
+	router.Post("/", postActivityFileFunc(m, fileRepo, maxUploadBytes))
 	router.Put("/{activityfileid}", putActivityFileFunc(m))
 	router.Delete("/{activityfileid}", deleteActivityFileFunc(m))
 
@@ -87,7 +87,7 @@ func getActivityFilesFunc(m models.Model) http.HandlerFunc {
 	}
 }
 
-func postActivityFileFunc(m models.Model, fileRepo filerepo.FileRepo) http.HandlerFunc {
+func postActivityFileFunc(m models.Model, fileRepo filerepo.FileRepo, maxUploadBytes int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
@@ -97,8 +97,15 @@ func postActivityFileFunc(m models.Model, fileRepo filerepo.FileRepo) http.Handl
 			return
 		}
 
-		// Parse multipart form with max memory of 32MB
+		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+		// Parts past 32MB in memory spill to temporary files.
 		err = r.ParseMultipartForm(32 << 20)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			log.Printf("upload too large: %v", err)
+			http.Error(w, fmt.Sprintf("an upload is at most %d bytes", maxUploadBytes), http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			badRequestError(w, fmt.Errorf("failed to parse multipart form: %w", err))
 			return
