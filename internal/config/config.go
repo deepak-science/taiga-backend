@@ -10,12 +10,20 @@ import (
 	"github.com/spf13/viper"
 )
 
+// DefaultMaxUploadBytes is app.max_upload_bytes unless set.
+const DefaultMaxUploadBytes = 32 << 20
+
+// MaxImportFileBytes bounds one file in a POST /import, and so app.max_upload_bytes too: anything uploaded must import back from the user's export.
+const MaxImportFileBytes = 64 << 20
+
 // Config represents the application configuration
 type AppConfig struct {
 	Port        string `mapstructure:"port"`
 	Environment string `mapstructure:"environment"`
 	// Where GET /metrics is served, apart from the API so the frontend's proxy never reaches it; empty for off.
 	MetricsPort string `mapstructure:"metrics_port"`
+	// The largest POST /activity_files body accepted, form included; the frontend's nginx allows the same 32MiB.
+	MaxUploadBytes int64 `mapstructure:"max_upload_bytes"`
 }
 
 type TokensConfig struct {
@@ -115,6 +123,7 @@ func Load(filename string) (*Config, error) {
 	// Set defaults
 	v.SetDefault("app.port", "8080")
 	v.SetDefault("app.environment", "development")
+	v.SetDefault("app.max_upload_bytes", DefaultMaxUploadBytes)
 
 	v.SetDefault("db.driver", "sqlite")
 	v.SetDefault("db.host", "localhost")
@@ -159,6 +168,10 @@ func Load(filename string) (*Config, error) {
 		oidcFromJSON,
 	))); err != nil {
 		return nil, fmt.Errorf("error unmarshaling config: %w", err)
+	}
+
+	if n := config.App.MaxUploadBytes; n <= 0 || n > MaxImportFileBytes {
+		return nil, fmt.Errorf("app.max_upload_bytes must be between 1 and %d, the import's per-file limit; got %d", MaxImportFileBytes, n)
 	}
 
 	return &config, nil

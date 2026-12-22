@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/oidc"
@@ -24,6 +25,12 @@ type options struct {
 	sources          *sources.Manager
 	admins           models.Admins
 	deployment       Deployment
+	maxUploadBytes   int64
+}
+
+// WithMaxUploadBytes caps a POST /activity_files body; config.DefaultMaxUploadBytes unless set, and config.Load holds app.max_upload_bytes within the import's per-file limit.
+func WithMaxUploadBytes(n int64) Option {
+	return func(o *options) { o.maxUploadBytes = n }
 }
 
 type Option func(*options)
@@ -50,7 +57,7 @@ func WithSources(g *sources.Manager) Option {
 
 // New creates a new handlers instance
 func New(m models.Model, tok tokens.Toker, fileRepo filerepo.FileRepo, opts ...Option) http.Handler {
-	o := options{registrationOpen: true, passwordLogin: true, oidc: &oidc.Registry{}}
+	o := options{registrationOpen: true, passwordLogin: true, oidc: &oidc.Registry{}, maxUploadBytes: config.DefaultMaxUploadBytes}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -70,7 +77,7 @@ func New(m models.Model, tok tokens.Toker, fileRepo filerepo.FileRepo, opts ...O
 	// authenticated routes
 	r.Group(func(r chi.Router) {
 		r.Use(tok.Authenticator)
-		r.Mount("/activity_files", newActivityFileRouter(m, fileRepo))
+		r.Mount("/activity_files", newActivityFileRouter(m, fileRepo, o.maxUploadBytes))
 		r.Mount("/workouts", newWorkoutRouter(m, fileRepo))
 		r.Mount("/segments", newSegmentRouter(m))
 		r.Mount("/jobs", newJobRouter(m))
