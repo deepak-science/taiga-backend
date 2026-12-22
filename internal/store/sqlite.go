@@ -203,6 +203,13 @@ func (s *sqliteStore) InTx(ctx context.Context, fn func(db.Querier) error) error
 	if err != nil {
 		return fmt.Errorf("beginning sqlite transaction: %w", err)
 	}
+	// The job worker recovers panics, and an IMMEDIATE transaction left open would hold the write lock for good.
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback()
+			panic(p)
+		}
+	}()
 	if err := fn(db.New(&sqliteWrapper{db: tx})); err != nil {
 		_ = tx.Rollback()
 		return err
