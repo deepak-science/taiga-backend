@@ -64,7 +64,7 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 - [ ] **History.** A new connection starts a week back, since older runs are already here from exports and each file asked for counts against the 50 a day. To backfill a fresh account: walk back in windows, and match on start time first so a run already held costs no request.
 - [ ] **Which sports.** Everything comes across, as an export does. A per-connection list of sport codes (100–103 running, 900 walking) would keep the rest out.
 - [ ] Endomondo notes (`message`, on 52 of 405 workouts) aren't kept; workouts have nowhere to put them yet.
-- [ ] **Jittery runs, the frontend half.** A jittery Google Fit run placed on a route (`jitter_route_id`, `jitter_route_miles`) counts in totals at the route's length. Not shown yet: the route's distance on the workout ("about 6.3 mi, on route 12"), and map-matched splits as estimates.
+- [ ] **Jittery runs, the frontend half.** A jittery Google Fit run placed on a route (`jitter_route_id`, `jitter_route_miles`) counts in totals at the route's length, and the workout page shows the route's distance and the pace along it (taiga-frontend#68). Not shown yet: map-matched splits as estimates. Those need a backend endpoint of their own: the API gives only `jitter_route_id` and `jitter_route_miles`, not where each fix falls along the route (the archive's look at map-matching has how close that gets).
 
 ## M9 — Routes
 
@@ -82,7 +82,6 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 ## M12 — Workout names
 
 - [x] `taco workouts` shows the name (taiga-cliclient#64).
-- [ ] **Renaming a workout** in the browser and `taco`: the API has it (`"name"` in `PUT /workouts/{id}/corrections`, archived under M12).
 - [ ] **A sub-sport correction** beside the sport one: a corrected sport keeps the file's sub-sport, so an `indoor_walking` file corrected to a run is still "Indoor walk", and a strength session corrected to a run is still "Strength workout" (only the run and ride nouns give way to a corrected sport). A title fixes the name; a sub-sport correction would fix it at its root, and would also decide whether the workout is scored (a treadmill run isn't), so it's the larger change.
 - [ ] **More than time of day**, later and only while still deterministic: the route's name ("Saturday morning Lake loop"). With nearly every run in one town the place stops telling runs apart, which is when the route's name would earn its spot.
 - [ ] Endomondo files state no zone, so its sessions without GPS (119 of 405 in the export) have only a noun. The user's other workouts around that date would say where they were.
@@ -105,7 +104,7 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 ## M14 — Signing in from `taco`
 
-- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It can upload and read by default, or with `read_only` only read. The frontend's button is still to come.
+- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It can upload and read by default, or with `read_only` only read.
 - Open questions:
   - How long an unused session lasts: built as 90 days, started again by each refresh.
   - Whether a signed-in `taco` should be able to approve another machine's login (`taco approve WDJB-MJHT`), for setting up a second box from the first without a browser.
@@ -114,7 +113,7 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
-- [ ] **Showing it**: as an optional column in the list and `taco workouts` (`GET /workouts` carries each workout's `weather`, the start-and-end mean of temperature, wind speed and wind direction as a vector); a wind arrow on the map, since direction only means something against the route. The arrow takes the mean speed and the mean direction as a vector, and shows how steady the wind was (steadiness, or constancy: the vector mean speed over the plain mean speed, 1 for a wind that held and near 0 for one that swung round) by how wide it fans, so a wind that turned from north to south doesn't read as calm or as one direction.
+- [ ] **Showing it in the list**: an optional column in the workout list and in `taco workouts`, from the `weather` each workout carries in `GET /workouts` (the start-and-end mean of temperature, wind speed and wind direction as a vector; `wind_direction_deg` is null when the two winds cancel). The wind arrow on the map is built (archived).
 - [ ] **Using it**, which is the point:
   - Filter and group by conditions: best 5k above 25°C, this route on cold days.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.
