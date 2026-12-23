@@ -82,9 +82,8 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 ## M12 — Workout names
 
 - [ ] `taco workouts` doesn't show the name yet.
-- [ ] **Renaming a workout** (review of taiga-backend#108): a user-set title kept as an M10 correction, so it wins over the derived name and survives every reprocess; clearing it gives the derived one back. This is the answer wherever the rule calls a workout the wrong thing, rather than more cases in the rule.
-  - The case that raised it: a corrected sport keeps the file's sub-sport, so an `indoor_walking` file corrected to a run is still "Indoor walk", and a strength session corrected to a run is still "Strength workout". Only the run and ride nouns give way to a corrected sport today.
-  - A sub-sport correction beside the sport one would fix the same case at its root, and would also decide whether the workout is scored (a treadmill run isn't), so it's the larger change.
+- [ ] **Renaming a workout** in the browser and `taco`: the API has it (`"name"` in `PUT /workouts/{id}/corrections`, archived under M12).
+- [ ] **A sub-sport correction** beside the sport one: a corrected sport keeps the file's sub-sport, so an `indoor_walking` file corrected to a run is still "Indoor walk", and a strength session corrected to a run is still "Strength workout" (only the run and ride nouns give way to a corrected sport). A title fixes the name; a sub-sport correction would fix it at its root, and would also decide whether the workout is scored (a treadmill run isn't), so it's the larger change.
 - [ ] **More than time of day**, later and only while still deterministic: the route's name ("Saturday morning Lake loop"). With nearly every run in one town the place stops telling runs apart, which is when the route's name would earn its spot.
 - [ ] Endomondo files state no zone, so its sessions without GPS (119 of 405 in the export) have only a noun. The user's other workouts around that date would say where they were.
 

@@ -53,7 +53,7 @@ VALUES
     $17
   )
 RETURNING
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 `
 
 type CreateWorkoutParams struct {
@@ -138,6 +138,7 @@ func (q *Queries) CreateWorkout(ctx context.Context, arg *CreateWorkoutParams) (
 		&i.AvgVerticalRatioPct,
 		&i.JitterRouteID,
 		&i.JitterRouteMiles,
+		&i.NameOverride,
 	)
 	return &i, err
 }
@@ -190,7 +191,7 @@ func (q *Queries) FirstWorkoutStartInWindow(ctx context.Context, arg *FirstWorko
 
 const getWorkout = `-- name: GetWorkout :one
 SELECT
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 FROM
   workouts
 WHERE
@@ -249,13 +250,14 @@ func (q *Queries) GetWorkout(ctx context.Context, arg *GetWorkoutParams) (*Worko
 		&i.AvgVerticalRatioPct,
 		&i.JitterRouteID,
 		&i.JitterRouteMiles,
+		&i.NameOverride,
 	)
 	return &i, err
 }
 
 const getWorkoutsByActivityFile = `-- name: GetWorkoutsByActivityFile :many
 SELECT
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 FROM
   workouts
 WHERE
@@ -320,6 +322,7 @@ func (q *Queries) GetWorkoutsByActivityFile(ctx context.Context, arg *GetWorkout
 			&i.AvgVerticalRatioPct,
 			&i.JitterRouteID,
 			&i.JitterRouteMiles,
+			&i.NameOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -417,7 +420,7 @@ func (q *Queries) ListCountedWorkoutsInWindow(ctx context.Context, arg *ListCoun
 
 const listWorkoutsByUser = `-- name: ListWorkoutsByUser :many
 SELECT
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 FROM
   workouts
 WHERE
@@ -476,6 +479,7 @@ func (q *Queries) ListWorkoutsByUser(ctx context.Context, userID int32) ([]*Work
 			&i.AvgVerticalRatioPct,
 			&i.JitterRouteID,
 			&i.JitterRouteMiles,
+			&i.NameOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -489,7 +493,7 @@ func (q *Queries) ListWorkoutsByUser(ctx context.Context, userID int32) ([]*Work
 
 const listWorkoutsByUserInWindow = `-- name: ListWorkoutsByUserInWindow :many
 SELECT
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 FROM
   workouts
 WHERE
@@ -570,6 +574,7 @@ func (q *Queries) ListWorkoutsByUserInWindow(ctx context.Context, arg *ListWorko
 			&i.AvgVerticalRatioPct,
 			&i.JitterRouteID,
 			&i.JitterRouteMiles,
+			&i.NameOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -624,7 +629,7 @@ WHERE
   id = $1
   AND user_id = $2
 RETURNING
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 `
 
 type SetWorkoutFiguresParams struct {
@@ -710,6 +715,7 @@ func (q *Queries) SetWorkoutFigures(ctx context.Context, arg *SetWorkoutFiguresP
 		&i.AvgVerticalRatioPct,
 		&i.JitterRouteID,
 		&i.JitterRouteMiles,
+		&i.NameOverride,
 	)
 	return &i, err
 }
@@ -729,7 +735,7 @@ WHERE
   id = $1
   AND user_id = $2
 RETURNING
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 `
 
 type UpdateWorkoutParams struct {
@@ -798,6 +804,7 @@ func (q *Queries) UpdateWorkout(ctx context.Context, arg *UpdateWorkoutParams) (
 		&i.AvgVerticalRatioPct,
 		&i.JitterRouteID,
 		&i.JitterRouteMiles,
+		&i.NameOverride,
 	)
 	return &i, err
 }
@@ -822,12 +829,13 @@ SET
   place = $17,
   timezone = $18,
   utc_offset_seconds = $19,
+  name_override = $20,
   updated_at = CURRENT_TIMESTAMP
 WHERE
   id = $1
   AND user_id = $2
 RETURNING
-  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles
+  id, distance_miles, time_seconds, speed_mph, pace_min_per_mile, start_time, end_time, activity_file_id, created_at, updated_at, user_id, processor_version, sport, sub_sport, excluded_reason, source, sport_override, user_excluded_reason, duplicate_of, name, place, timezone, utc_offset_seconds, timer_seconds, avg_heart_rate, max_heart_rate, min_heart_rate, ascent_meters, descent_meters, calories, total_steps, avg_cadence, avg_power_watts, avg_effort_pace_mps, avg_step_length_m, avg_vertical_oscillation_mm, avg_ground_contact_ms, avg_vertical_ratio_pct, jitter_route_id, jitter_route_miles, name_override
 `
 
 type UpdateWorkoutDerivedParams struct {
@@ -850,6 +858,7 @@ type UpdateWorkoutDerivedParams struct {
 	Place              string             `json:"place"`
 	Timezone           string             `json:"timezone"`
 	UtcOffsetSeconds   *int32             `json:"utc_offset_seconds"`
+	NameOverride       string             `json:"name_override"`
 }
 
 // Everything reprocessing rebuilds from the activity file, and the corrections it applied over it.
@@ -874,6 +883,7 @@ func (q *Queries) UpdateWorkoutDerived(ctx context.Context, arg *UpdateWorkoutDe
 		arg.Place,
 		arg.Timezone,
 		arg.UtcOffsetSeconds,
+		arg.NameOverride,
 	)
 	var i Workout
 	err := row.Scan(
@@ -917,6 +927,7 @@ func (q *Queries) UpdateWorkoutDerived(ctx context.Context, arg *UpdateWorkoutDe
 		&i.AvgVerticalRatioPct,
 		&i.JitterRouteID,
 		&i.JitterRouteMiles,
+		&i.NameOverride,
 	)
 	return &i, err
 }

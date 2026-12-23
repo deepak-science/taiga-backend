@@ -127,8 +127,8 @@ func exportInto(ctx context.Context, q db.Querier, d *backup.Data, fetched bool,
 		}
 		workoutFile[w.ID] = hash
 		hasWorkout[*w.ActivityFileID] = w.ID
-		if w.SportOverride != "" || w.UserExcludedReason != "" {
-			d.Corrections = append(d.Corrections, backup.Correction{File: hash, Sport: w.SportOverride, ExcludedReason: w.UserExcludedReason})
+		if w.SportOverride != "" || w.UserExcludedReason != "" || w.NameOverride != "" {
+			d.Corrections = append(d.Corrections, backup.Correction{File: hash, Sport: w.SportOverride, ExcludedReason: w.UserExcludedReason, Name: w.NameOverride})
 		}
 	}
 	// In the order their workouts were made, which a restore makes them in again: duplicate detection keeps the lower id between equal sources.

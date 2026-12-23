@@ -11,8 +11,8 @@ import (
 const Format = "taiga-backup"
 
 // Version is the format this code writes; Read takes any version up to it.
-// 2 added an account's admin.
-const Version = 2
+// 2 added an account's admin, 3 a correction's name.
+const Version = 3
 
 // The two kinds of archive: one user's export, and a whole deployment's backup.
 const (
@@ -50,6 +50,8 @@ type Archive struct {
 
 // Data is one account's documents.
 type Data struct {
+	// Version is the format Read found them in, which says what they can state; 0 for documents built here, which are the current format.
+	Version             int `json:"-"`
 	Files               []File
 	Workouts            []Workout
 	Corrections         []Correction
@@ -60,6 +62,14 @@ type Data struct {
 	SourceMatchAttempts []SourceMatchAttempt
 	Weather             []Weather
 	COROSMetadata       []COROSMetadata
+}
+
+// TitleVersion is the first format whose corrections state a workout's title.
+const TitleVersion = 3
+
+// StatesTitles says whether the corrections speak for workouts' titles; an older archive's say nothing, so an import leaves the account's alone.
+func (d *Data) StatesTitles() bool {
+	return d.Version == 0 || d.Version >= TitleVersion
 }
 
 // documents is each of the account's JSON entries, in the order they're written, under prefix.
@@ -166,6 +176,8 @@ type Correction struct {
 	File           string `json:"file"`
 	Sport          string `json:"sport,omitempty"`
 	ExcludedReason string `json:"excluded_reason,omitempty"`
+	// Name is the user's title for the workout, from version 3.
+	Name string `json:"name,omitempty"`
 }
 
 type Stretch struct {

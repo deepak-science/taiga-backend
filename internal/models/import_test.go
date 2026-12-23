@@ -113,7 +113,7 @@ func richAccount(t *testing.T, s *importSide) {
 	require.NoError(t, err)
 	_, err = s.m.SetRouteOverride(ctx, elsewhere.ID, nil, s.user)
 	require.NoError(t, err)
-	_, err = s.m.CorrectWorkout(ctx, second.ID, models.Corrections{ExcludedReason: "ran with a friend"}, s.user, s.repo)
+	_, err = s.m.CorrectWorkout(ctx, second.ID, models.Corrections{ExcludedReason: "ran with a friend", Name: "Long run with Sam"}, s.user, s.repo)
 	require.NoError(t, err)
 	_, err = s.m.CreateStretch(ctx, models.NewStretch{Name: "The hill", WorkoutID: first.ID, StartMeters: 500, EndMeters: 1500}, s.user)
 	require.NoError(t, err)
@@ -389,4 +389,38 @@ func TestImportRefusesAStretchWithoutGround(t *testing.T) {
 		_, err := dst.m.ImportAccount(t.Context(), &archive.Data, dst.repo, day1, dst.user)
 		assert.ErrorIs(t, err, backup.ErrInvalid, points)
 	}
+}
+
+func TestImportFromBeforeTitlesKeepsTheAccountsTitle(t *testing.T) {
+	ctx := t.Context()
+	fit := testsupport.EncodeFIT(t, day1, importSplits)
+	src := newImportSide(t, "alice@example.com")
+	w := src.upload(t, fit, day1)
+	_, err := src.m.CorrectWorkout(ctx, w.ID, models.Corrections{ExcludedReason: "ran with a friend"}, src.user, src.repo)
+	require.NoError(t, err)
+	archive := src.export(t)
+	// As a version 2 taiga wrote it: no titles in its corrections.
+	archive.Manifest.Version = 2
+	require.Len(t, archive.Corrections, 1)
+	require.Empty(t, archive.Corrections[0].Name)
+
+	dst := newImportSide(t, "bob@example.com")
+	mine := dst.upload(t, fit, day1)
+	_, err = dst.m.CorrectWorkout(ctx, mine.ID, models.Corrections{Name: "Turkey trot"}, dst.user, dst.repo)
+	require.NoError(t, err)
+
+	report := dst.importFrom(t, src, archive)
+	assert.Equal(t, 1, report.Corrections, "the archive's exclusion still wins")
+	got, err := dst.m.Workout(ctx, mine.ID, dst.user)
+	require.NoError(t, err)
+	assert.Equal(t, "ran with a friend", got.ExcludedReason)
+	assert.Equal(t, "Turkey trot", got.NameOverride, "an archive from before titles says nothing about them")
+	assert.Equal(t, "Turkey trot", got.Name)
+
+	// The same archive as version 3 says the workout has no title, and wins.
+	archive.Manifest.Version = backup.Version
+	dst.importFrom(t, src, archive)
+	got, err = dst.m.Workout(ctx, mine.ID, dst.user)
+	require.NoError(t, err)
+	assert.Empty(t, got.NameOverride)
 }

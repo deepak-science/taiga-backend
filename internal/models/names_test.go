@@ -47,3 +47,33 @@ func TestHandEnteredWorkoutIsJustAWorkout(t *testing.T) {
 	assert.Empty(t, w.Place)
 	assert.Nil(t, w.UtcOffsetSeconds)
 }
+
+func TestRenamedWorkoutKeepsItsTitle(t *testing.T) {
+	ctx := context.Background()
+	m, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)
+	alice := createUser(t, m, "alice@example.com")
+	w := uploadWorkout(t, m, repo, alice, time.Date(2026, 11, 21, 20, 30, 0, 0, time.UTC), briskWalk)
+	require.Equal(t, "North Saint Paul afternoon run", w.Name)
+
+	renamed, err := m.CorrectWorkout(ctx, w.ID, models.Corrections{Name: "Turkey trot"}, alice, repo)
+	require.NoError(t, err)
+	assert.Equal(t, "Turkey trot", renamed.Name)
+	assert.Equal(t, "Turkey trot", renamed.NameOverride)
+
+	reprocessed, err := m.ReprocessWorkout(ctx, w.ID, alice, repo)
+	require.NoError(t, err)
+	assert.Equal(t, "Turkey trot", reprocessed.Name, "the title survives reprocessing")
+
+	walked, err := m.CorrectWorkout(ctx, w.ID, models.Corrections{Sport: workouts.SportWalking, Name: "Turkey trot"}, alice, repo)
+	require.NoError(t, err)
+	assert.Equal(t, "Turkey trot", walked.Name, "the title wins over a name derived from the corrected sport")
+	efforts, err := m.BestSegments(ctx, "1k", workouts.SportWalking, 10, models.Window{}, alice)
+	require.NoError(t, err)
+	require.Len(t, efforts, 1)
+	assert.Equal(t, "Turkey trot", efforts[0].WorkoutName)
+
+	cleared, err := m.CorrectWorkout(ctx, w.ID, models.Corrections{Sport: workouts.SportWalking}, alice, repo)
+	require.NoError(t, err)
+	assert.Equal(t, "North Saint Paul afternoon walk", cleared.Name, "clearing the title gives the derived name back")
+	assert.Empty(t, cleared.NameOverride)
+}
