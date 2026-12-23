@@ -29,8 +29,8 @@ const (
 	SourceDailyFiles = 45
 	// A new connection starts a week back, which is what COROS lists by default; older history comes from an export.
 	sourceLookback = 7 * 24 * time.Hour
-	// Each sync looks again at the last day it covered, for an activity the watch uploaded late.
-	sourceOverlap = 24 * time.Hour
+	// Each sync looks again at the last week it covered, for an activity the watch uploaded late: a watch can go days without reaching the phone, and the ones already dealt with cost only the listing.
+	sourceOverlap = 7 * 24 * time.Hour
 	// A connection that hasn't synced in a long while catches up a month at a time, so no one list is too long for the source to give whole.
 	sourceWindow = 30 * 24 * time.Hour
 	// The shortest a window is cut to when a list comes back full.
