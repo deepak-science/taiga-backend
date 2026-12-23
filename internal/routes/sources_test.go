@@ -241,6 +241,21 @@ func TestConnectingImportsTheLastWeek(t *testing.T) {
 	assert.Equal(t, 4, a.fileRequests())
 }
 
+func TestARunUploadedDaysLateStillComesIn(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+
+	// Days of syncs pass before the watch reaches the phone with a run from early on.
+	a.now = a.now.Add(3 * 24 * time.Hour)
+	a.syncAgain(alice)
+	a.now = a.now.Add(time.Hour)
+	a.fake.Add(a.run(1, 60*time.Hour))
+	a.syncAgain(alice)
+	assert.Len(t, a.workouts(alice), 1)
+}
+
 func TestAFileAlreadyUploadedIsNotImportedTwice(t *testing.T) {
 	a := newSourcesAPI(t)
 	alice := a.user("alice@example.com")
@@ -853,7 +868,7 @@ func TestAnActivityWithNoStartDoesNotWalkTheCursorBack(t *testing.T) {
 		_, err := a.m.SyncSource(t.Context(), conn, src, testsupport.NewFileRepo(t), a.now, user)
 		require.NoError(t, err)
 		conn, _ = a.connection(alice)
-		assert.True(t, conn.SyncedThrough.Time.Equal(through), "each sync would otherwise start a day before the last: %v", conn.SyncedThrough.Time)
+		assert.True(t, conn.SyncedThrough.Time.Equal(through), "each sync would otherwise start a week before the last: %v", conn.SyncedThrough.Time)
 	}
 }
 

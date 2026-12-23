@@ -36,7 +36,7 @@ A connection is the user's own. No one else's syncs use it, and `GET /sources` s
 
 A `sync_source` job runs when a user connects, every hour after, and when they ask (`POST /sources/{id}/sync`):
 
-1. Ask COROS for the activities since the last sync, less a day in case the watch uploaded one late. A new connection starts a week back.
+1. Ask COROS for the activities since the last sync, less a week in case the watch uploaded one late (a watch can go days without reaching the phone). A new connection starts a week back.
 2. Skip every activity already dealt with.
 3. For each of the rest, oldest first, ask for its FIT file and put it through the same path as an upload.
 4. Tie workouts uploaded by hand from before the connection to COROS's activities for them, a few months of history a sync (below).
