@@ -211,5 +211,7 @@ func TestImportTurnsAwayACorrectionTheEndpointWould(t *testing.T) {
 	assert.Contains(t, string(body), "name must be at most 100 characters")
 	status, body = bob.get("/activity_files")
 	require.Equal(t, http.StatusOK, status, string(body))
-	assert.JSONEq(t, `[]`, string(body), "nothing was imported")
+	var imported []models.ActivityFile
+	require.NoError(t, json.Unmarshal(body, &imported))
+	assert.Empty(t, imported, "nothing was imported")
 }
