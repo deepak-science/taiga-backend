@@ -50,8 +50,10 @@ max by (kind) (taiga_jobs_oldest_due_seconds) > 900
 # A connection needs the user to connect again.
 sum(taiga_source_connections{state="needs_reconnect"}) > 0
 
-# COROS has dropped or renamed a tool taiga calls; every sync fails until taiga learns its replacement.
+# COROS has dropped or renamed a tool taiga calls: without the list or file tool every sync fails, without the figures tool they come without figures.
 min by (tool) (taiga_source_tool_available) == 0
+# The gauge only exists once a sync has run in this process, so alongside it, while sources are on:
+absent(taiga_source_tool_available)
 
 # The busiest user is close to COROS's daily limit.
 max(taiga_source_daily_files_used / taiga_source_daily_files_limit) > 0.9

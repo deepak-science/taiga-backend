@@ -56,9 +56,9 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 
 - [ ] COROS promises nothing about its replies, and reworded the FIT tools' five days before the first run against it (`docs/sources.md`, "How much of this will hold"). The terms are still unread.
 - [ ] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing`. Built in taiga (`docs/sources.md`, "Watching the tools"); the alert is left, and is a proxmox-homelab change, not this repo's.
-  - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`).
+  - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`); a missing figures tool only costs the figures and goes in `last_error`, since that's all its other failures cost.
   - [x] `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only).
-  - [ ] A homelab alert on it that fires within the hour (`min by (tool) (taiga_source_tool_available) == 0`, in `docs/metrics.md`): proxmox-homelab.
+  - [ ] A homelab alert on it that fires within the hour (`min by (tool) (taiga_source_tool_available) == 0`, in `docs/metrics.md`), and on `absent(taiga_source_tool_available)` while sources are on, since the gauge only exists once a sync has run in the process: proxmox-homelab.
   - [x] A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it (in memory, so each start logs a baseline).
   - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
 - [ ] Pickleball arrives as FIT sport `racket`, so it is named "Madison evening racket"; `sportNouns` has no better word for it.

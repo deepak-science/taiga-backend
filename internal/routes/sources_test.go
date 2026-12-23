@@ -965,3 +965,20 @@ func TestASyncFailsNamingAToolCOROSDropped(t *testing.T) {
 	assert.Empty(t, conn.LastError)
 	assert.Len(t, a.workouts(alice), 1)
 }
+
+func TestASyncWithoutTheDetailToolStillImports(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.fake.Add(a.run(1, 2*time.Hour))
+	a.fake.RemoveTool("queryActivitySummary")
+	a.connect(alice)
+	a.sync()
+	conn := a.sources(alice).Connections[0]
+	assert.Len(t, a.workouts(alice), 1, "losing the figures tool costs only the figures")
+	assert.Contains(t, conn.LastError, "queryActivitySummary")
+	assert.False(t, conn.NeedsReconnect)
+	assert.Zero(t, a.fake.DetailCalls)
+	status, body := alice.get("/jobs?state=dead")
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, "[]", string(body))
+}

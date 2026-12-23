@@ -83,7 +83,7 @@ type Service struct {
 	schemas  map[string]string
 }
 
-// tools are the three tools taiga calls and what each is for, in the order a missing one is named.
+// tools are the three tools taiga calls and what each is for; Open fails without the first two.
 var tools = []struct{ name, use string }{
 	{toolList, "list activities"},
 	{toolFileURLs, "fetch FIT files"},
@@ -350,6 +350,8 @@ type Session struct {
 	// For the files, which are fetched from links that need no token and must not be sent one.
 	plain    *http.Client
 	insecure bool
+	// An ErrToolMissing when tools/list had no detail tool: Detail returns it rather than call a tool that isn't there.
+	detailMissing error
 }
 
 // Refresh returns the connection's tokens, new ones if the access token has run out.
@@ -399,38 +401,41 @@ func (s *Service) Open(ctx context.Context, c *Client, token *oauth2.Token) (*Se
 	if err != nil {
 		return nil, refused.authError(fmt.Errorf("connecting to COROS: %w", err))
 	}
-	if err := s.checkTools(ctx, session); err != nil {
+	missing, err := s.checkTools(ctx, session)
+	if err == nil {
+		err = errors.Join(missing[toolList], missing[toolFileURLs])
+	}
+	if err != nil {
 		_ = session.Close()
 		return nil, refused.authError(err)
 	}
-	return &Session{mcp: session, tokens: source, refused: refused, plain: s.http, insecure: strings.HasPrefix(s.endpoint, "http://")}, nil
+	return &Session{mcp: session, tokens: source, refused: refused, plain: s.http, insecure: strings.HasPrefix(s.endpoint, "http://"), detailMissing: missing[toolDetail]}, nil
 }
 
-// checkTools reads the server's tools/list and fails naming the first of the three tools taiga calls that it no longer has, so a renamed tool says so before the sync starts instead of as an "Unknown tool" partway through.
+// checkTools reads the server's tools/list and returns, for each of the three tools taiga calls that it no longer has, an ErrToolMissing naming it, so a renamed tool says so before anything is called instead of as an "Unknown tool" partway through.
+// Open fails on a missing list or file tool; a missing detail tool costs only COROS's figures, as any failure of that tool does, so Detail returns it.
 // Each answer sets taiga_source_tool_available, and an input schema hashing differently from the last one seen logs a line, the record of when COROS changed it.
-func (s *Service) checkTools(ctx context.Context, session *mcp.ClientSession) error {
+func (s *Service) checkTools(ctx context.Context, session *mcp.ClientSession) (map[string]error, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	offered := map[string]*mcp.Tool{}
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
-			return fmt.Errorf("listing COROS's tools: %w", err)
+			return nil, fmt.Errorf("listing COROS's tools: %w", err)
 		}
 		offered[tool.Name] = tool
 	}
-	var missing error
+	missing := map[string]error{}
 	for _, t := range tools {
 		tool, ok := offered[t.name]
 		metrics.SourceToolAvailable(Kind, t.name, ok)
 		if !ok {
-			if missing == nil {
-				missing = fmt.Errorf("COROS's tools no longer include %s, which taiga calls to %s: %w", t.name, t.use, ErrToolMissing)
-			}
+			missing[t.name] = fmt.Errorf("COROS's tools no longer include %s, which taiga calls to %s: %w", t.name, t.use, ErrToolMissing)
 			continue
 		}
 		s.noteSchema(t.name, tool.InputSchema)
 	}
-	return missing
+	return missing, nil
 }
 
 // noteSchema logs the tool's input schema hash when it's the first seen since the process started, or differs from the last.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,22 +52,43 @@ func TestOpeningChecksTheToolsAreThere(t *testing.T) {
 	}
 	assert.Len(t, gauges, len(calledTools), "only the tools taiga calls are labelled")
 
-	fake.RemoveTool("queryActivitySummary")
+	fake.RemoveTool("querySportRecords")
 	_, err = svc.Open(ctx, client, token)
 	require.ErrorIs(t, err, coros.ErrToolMissing)
 	assert.NotErrorIs(t, err, coros.ErrAuthorization, "a missing tool is no reason to connect again")
-	assert.Contains(t, err.Error(), "queryActivitySummary")
+	assert.Contains(t, err.Error(), "querySportRecords")
 	gauges = toolGauges(t)
-	assert.Equal(t, 0.0, gauges["queryActivitySummary"])
-	assert.Equal(t, 1.0, gauges["querySportRecords"])
+	assert.Equal(t, 0.0, gauges["querySportRecords"])
+	assert.Equal(t, 1.0, gauges["queryActivitySummary"])
 	assert.Len(t, gauges, len(calledTools))
 
 	// Back again, back to 1.
-	fake.SetToolSchema("queryActivitySummary", nil)
+	fake.SetToolSchema("querySportRecords", nil)
 	session, err = svc.Open(ctx, client, token)
 	require.NoError(t, err)
 	session.Close()
-	assert.Equal(t, 1.0, toolGauges(t)["queryActivitySummary"])
+	assert.Equal(t, 1.0, toolGauges(t)["querySportRecords"])
+}
+
+func TestAMissingDetailToolCostsOnlyTheFigures(t *testing.T) {
+	fake := testsupport.NewFakeCOROS(t)
+	svc, client, token := signIn(t, fake)
+	ctx := context.Background()
+	fake.Add(testsupport.FakeActivity{ID: "481919417381322856", SportType: 100, Name: "Outdoor Run", Start: day.Add(-time.Hour), End: day, File: []byte("fit")})
+	fake.RemoveTool("queryActivitySummary")
+
+	session, err := svc.Open(ctx, client, token)
+	require.NoError(t, err, "listing and files still work")
+	defer session.Close()
+	assert.Equal(t, 0.0, toolGauges(t)["queryActivitySummary"])
+	listed, err := session.List(ctx, day.AddDate(0, 0, -1), day.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+
+	_, err = session.Detail(ctx, listed[0])
+	require.ErrorIs(t, err, coros.ErrToolMissing)
+	assert.Contains(t, err.Error(), "queryActivitySummary")
+	assert.Zero(t, fake.DetailCalls, "a tool known to be gone isn't called")
 }
 
 func TestAChangedSchemaIsLogged(t *testing.T) {
