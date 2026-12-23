@@ -25,7 +25,7 @@ type FakeCOROS struct {
 	mcp   *mcp.Server
 	tools map[string]func(schema any)
 
-	mu      sync.Mutex
+	mu         sync.Mutex
 	clients    map[string]string // id -> secret
 	codes      map[string]fakeCode
 	access     map[string]bool
