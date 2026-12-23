@@ -104,7 +104,8 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 ## M14 — Signing in from `taco`
 
-- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It can upload and read by default, or with `read_only` only read.- Open questions:
+- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It can upload and read by default, or with `read_only` only read.
+- Open questions:
   - How long an unused session lasts: built as 90 days, started again by each refresh.
   - Whether a signed-in `taco` should be able to approve another machine's login (`taco approve WDJB-MJHT`), for setting up a second box from the first without a browser.
 
