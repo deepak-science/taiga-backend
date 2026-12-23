@@ -3,6 +3,8 @@ package coros
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -54,6 +57,8 @@ var (
 	ErrNoDetail = errors.New("COROS couldn't describe the activity")
 	// ErrUnexpectedReply means a tool answered in words this package can't read: its replies are prose, so this is what a change of wording looks like.
 	ErrUnexpectedReply = errors.New("COROS answered in a form taiga doesn't know how to read")
+	// ErrToolMissing means the server's tools/list no longer has one of the three tools taiga calls: COROS renamed or dropped it, and nothing changes until this package is taught its replacement.
+	ErrToolMissing = errors.New("COROS no longer offers a tool taiga calls")
 	// ErrTooMany means a list came back full, so there may be more than it holds: ask for a shorter window.
 	ErrTooMany = errors.New("COROS listed as many activities as it was asked for, so there may be more")
 )
@@ -72,6 +77,17 @@ type Service struct {
 	endpoint    string
 	redirectURL string
 	http        *http.Client
+
+	// The last input schema hash seen for each of the three tools, to log when COROS changes one.
+	schemaMu sync.Mutex
+	schemas  map[string]string
+}
+
+// tools are the three tools taiga calls and what each is for, in the order a missing one is named.
+var tools = []struct{ name, use string }{
+	{toolList, "list activities"},
+	{toolFileURLs, "fetch FIT files"},
+	{toolDetail, "read COROS's figures"},
 }
 
 // New returns a service for the MCP server at endpoint (empty for COROS's own); redirectURL is where COROS sends the browser back after sign-in.
@@ -383,7 +399,68 @@ func (s *Service) Open(ctx context.Context, c *Client, token *oauth2.Token) (*Se
 	if err != nil {
 		return nil, refused.authError(fmt.Errorf("connecting to COROS: %w", err))
 	}
+	if err := s.checkTools(ctx, session); err != nil {
+		_ = session.Close()
+		return nil, refused.authError(err)
+	}
 	return &Session{mcp: session, tokens: source, refused: refused, plain: s.http, insecure: strings.HasPrefix(s.endpoint, "http://")}, nil
+}
+
+// checkTools reads the server's tools/list and fails naming the first of the three tools taiga calls that it no longer has, so a renamed tool says so before the sync starts instead of as an "Unknown tool" partway through.
+// Each answer sets taiga_source_tool_available, and an input schema hashing differently from the last one seen logs a line, the record of when COROS changed it.
+func (s *Service) checkTools(ctx context.Context, session *mcp.ClientSession) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	offered := map[string]*mcp.Tool{}
+	for tool, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			return fmt.Errorf("listing COROS's tools: %w", err)
+		}
+		offered[tool.Name] = tool
+	}
+	var missing error
+	for _, t := range tools {
+		tool, ok := offered[t.name]
+		metrics.SourceToolAvailable(Kind, t.name, ok)
+		if !ok {
+			if missing == nil {
+				missing = fmt.Errorf("COROS's tools no longer include %s, which taiga calls to %s: %w", t.name, t.use, ErrToolMissing)
+			}
+			continue
+		}
+		s.noteSchema(t.name, tool.InputSchema)
+	}
+	return missing
+}
+
+// noteSchema logs the tool's input schema hash when it's the first seen since the process started, or differs from the last.
+func (s *Service) noteSchema(name string, schema any) {
+	hash := schemaHash(schema)
+	s.schemaMu.Lock()
+	defer s.schemaMu.Unlock()
+	last, seen := s.schemas[name]
+	if seen && last == hash {
+		return
+	}
+	if s.schemas == nil {
+		s.schemas = map[string]string{}
+	}
+	s.schemas[name] = hash
+	if seen {
+		log.Printf("coros: the input schema of %s changed: hash %s, was %s", name, hash, last)
+	} else {
+		log.Printf("coros: the input schema of %s hashes to %s", name, hash)
+	}
+}
+
+// schemaHash is a short SHA-256 of the schema as JSON; encoding/json sorts map keys, so the same schema always hashes the same.
+func schemaHash(schema any) string {
+	body, err := json.Marshal(schema)
+	if err != nil {
+		body = fmt.Appendf(nil, "%v", schema)
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // Token is the connection's tokens as they are now.

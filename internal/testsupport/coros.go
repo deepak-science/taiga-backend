@@ -22,7 +22,10 @@ import (
 type FakeCOROS struct {
 	Server *httptest.Server
 
-	mu         sync.Mutex
+	mcp   *mcp.Server
+	tools map[string]func(schema any)
+
+	mu      sync.Mutex
 	clients    map[string]string // id -> secret
 	codes      map[string]fakeCode
 	access     map[string]bool
@@ -99,9 +102,22 @@ func NewFakeCOROS(t *testing.T) *FakeCOROS {
 		AccessTTL: 30 * 24 * time.Hour,
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "fake-coros", Version: "1"}, nil)
-	mcp.AddTool(server, &mcp.Tool{Name: "querySportRecords"}, f.list)
-	mcp.AddTool(server, &mcp.Tool{Name: "queryActivityFitFileDownloadUrls"}, f.fileURLs)
-	mcp.AddTool(server, &mcp.Tool{Name: "queryActivitySummary"}, f.detail)
+	f.mcp = server
+	// A nil schema is the one inferred from the arguments, as the tools have always had.
+	f.tools = map[string]func(schema any){
+		"querySportRecords": func(schema any) {
+			mcp.AddTool(server, &mcp.Tool{Name: "querySportRecords", InputSchema: schema}, f.list)
+		},
+		"queryActivityFitFileDownloadUrls": func(schema any) {
+			mcp.AddTool(server, &mcp.Tool{Name: "queryActivityFitFileDownloadUrls", InputSchema: schema}, f.fileURLs)
+		},
+		"queryActivitySummary": func(schema any) {
+			mcp.AddTool(server, &mcp.Tool{Name: "queryActivitySummary", InputSchema: schema}, f.detail)
+		},
+	}
+	for _, add := range f.tools {
+		add(nil)
+	}
 	tools := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
 
 	mux := http.NewServeMux()
@@ -130,6 +146,22 @@ func NewFakeCOROS(t *testing.T) *FakeCOROS {
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Server.Close)
 	return f
+}
+
+// RemoveTool takes one of the three tools off the server's list, as COROS did with getActivityDetail.
+func (f *FakeCOROS) RemoveTool(name string) { f.mcp.RemoveTools(name) }
+
+// SetToolSchema gives one of the three tools a new input schema (a JSON Schema object; nil for the inferred one), keeping its name and handler.
+func (f *FakeCOROS) SetToolSchema(name string, schema map[string]any) {
+	add, ok := f.tools[name]
+	if !ok {
+		panic("fake COROS has no tool " + name)
+	}
+	if schema == nil {
+		add(nil)
+		return
+	}
+	add(schema)
 }
 
 // Endpoint is the MCP address to configure.

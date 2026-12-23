@@ -28,6 +28,7 @@ Go's runtime (`go_*`) and the process (`process_*`) come with the client library
 | `taiga_source_daily_files_limit` | gauge | `kind` | `models.SourceDailyFiles` (45) |
 | `taiga_source_connections` | gauge | `kind`, `state` | Connections that are `ok`, `failing` (the last sync left an error) or `needs_reconnect` |
 | `taiga_source_token_refreshes_total` | counter | `kind`, `outcome` | Every request for new tokens, before a sync and during one: `refreshed` or `failed` |
+| `taiga_source_tool_available` | gauge | `kind`, `tool` | Whether the last sync's `tools/list` had each of the three tools taiga calls (`querySportRecords`, `queryActivityFitFileDownloadUrls`, `queryActivitySummary`): 1 or 0. Only those three are ever labelled; absent until a sync has run since the process started |
 | `taiga_outbound_request_duration_seconds` | histogram | `destination`, `outcome` | Calls taiga makes elsewhere, timed to the response headers: `destination` is `coros`, `open-meteo` or `oidc:<provider name>`; `outcome` is `2xx`…`5xx`, or `error` when there was no response |
 | `taiga_filerepo_operation_duration_seconds` | histogram | `backend`, `op`, `outcome` | File repo `store`, `exists` and `fetch` (timed to opening the file), `ok` or `error`, on `local` or `s3` |
 | `taiga_db_connections` | gauge | `state` | The pool's `in_use` and `idle` connections |
@@ -48,6 +49,9 @@ max by (kind) (taiga_jobs_oldest_due_seconds) > 900
 
 # A connection needs the user to connect again.
 sum(taiga_source_connections{state="needs_reconnect"}) > 0
+
+# COROS has dropped or renamed a tool taiga calls; every sync fails until taiga learns its replacement.
+min by (tool) (taiga_source_tool_available) == 0
 
 # The busiest user is close to COROS's daily limit.
 max(taiga_source_daily_files_used / taiga_source_daily_files_limit) > 0.9
