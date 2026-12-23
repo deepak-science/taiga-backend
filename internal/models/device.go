@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -45,6 +46,8 @@ var (
 	ErrInvalidGrant = errors.New("invalid_grant")
 	// ErrTooManyDevices means too many sign-ins are waiting for approval at once.
 	ErrTooManyDevices = errors.New("too many sign-ins are waiting for approval; try again in a few minutes")
+	// ErrTokenName is a token asked for with no name, or one too long.
+	ErrTokenName = fmt.Errorf("a token needs a name of at most %d characters", maxClientName)
 )
 
 // DeviceStart is what a CLI gets for asking to sign in.
@@ -71,6 +74,24 @@ type CLISession struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
 	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	// ReadOnly sessions get access tokens that may only read.
+	ReadOnly bool `json:"read_only"`
+}
+
+// CLIToken is a session made on the account page, with its refresh token: the only time that's shown.
+type CLIToken struct {
+	CLISession
+	RefreshToken string `json:"refresh_token"`
+}
+
+// RefreshedSession is who a refresh token is for, and whether the access tokens it buys may only read.
+type RefreshedSession struct {
+	*UserNoPassword
+	ReadOnly bool
+}
+
+func cliSession(r *db.CliSession) CLISession {
+	return CLISession{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, LastUsedAt: r.LastUsedAt, ExpiresAt: r.ExpiresAt, ReadOnly: r.ReadOnly}
 }
 
 // CLIGrant is an approved sign-in: who it's for, and the refresh token that keeps the CLI signed in.
@@ -277,8 +298,8 @@ func (m *storeModel) ExchangeDeviceCode(ctx context.Context, deviceCode string, 
 }
 
 // RefreshCLISession checks a refresh token and says whose it is, starting the session's idle clock again; ErrInvalidGrant if it's unknown, revoked or lapsed.
-func (m *storeModel) RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*UserNoPassword, error) {
-	var user *UserNoPassword
+func (m *storeModel) RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*RefreshedSession, error) {
+	var user *RefreshedSession
 	err := m.store.InTx(ctx, func(q db.Querier) error {
 		session, err := q.GetCliSessionByHash(ctx, hashSecret(refreshToken))
 		if IsNotFound(err) || (err == nil && !session.ExpiresAt.Time.After(now)) {
@@ -291,7 +312,7 @@ func (m *storeModel) RefreshCLISession(ctx context.Context, refreshToken string,
 		if err != nil {
 			return err
 		}
-		user = &UserNoPassword{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName}
+		user = &RefreshedSession{UserNoPassword: &UserNoPassword{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName}, ReadOnly: session.ReadOnly}
 		return q.TouchCliSession(ctx, &db.TouchCliSessionParams{ID: session.ID, LastUsedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL))})
 	})
 	if err != nil {
@@ -320,9 +341,35 @@ func (m *storeModel) CLISessions(ctx context.Context, userToken *tokens.UserToke
 	}
 	out := make([]*CLISession, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, &CLISession{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, LastUsedAt: r.LastUsedAt, ExpiresAt: r.ExpiresAt})
+		s := cliSession(r)
+		out = append(out, &s)
 	}
 	return out, nil
+}
+
+// CreateCLIToken makes a session for the signed-in user without the device flow: the user is already here to approve it.
+// It lasts as a device session does, CLISessionTTL unused, so a job that refreshes more often than that keeps it for good.
+func (m *storeModel) CreateCLIToken(ctx context.Context, name string, readOnly bool, now time.Time, userToken *tokens.UserToken) (*CLIToken, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > maxClientName {
+		return nil, ErrTokenName
+	}
+	refresh, err := secret()
+	if err != nil {
+		return nil, err
+	}
+	q, err := m.store.GetQuerier()
+	if err != nil {
+		return nil, err
+	}
+	row, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
+		UserID: userToken.ID, Name: name, TokenHash: hashSecret(refresh),
+		CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)), ReadOnly: readOnly,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &CLIToken{CLISession: cliSession(row), RefreshToken: refresh}, nil
 }
 
 // RevokeCLISession ends one of the user's sessions; its CLI keeps working until its current access token runs out.

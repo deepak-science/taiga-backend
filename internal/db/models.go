@@ -26,6 +26,7 @@ type CliSession struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
 	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	ReadOnly   bool               `json:"read_only"`
 }
 
 type CorosMetadatum struct {

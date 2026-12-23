@@ -79,6 +79,8 @@ func New(cfg config.Config) (Toker, error) {
 type standardClaims struct {
 	Email string `json:"email"`
 	ID    int32  `json:"id"`
+	// ReadOnly marks a token from a read-only CLI session; every other token leaves it out.
+	ReadOnly bool `json:"read_only,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -86,6 +88,7 @@ func (tok *rsaToker) EncodeUser(userToken *UserToken) (string, error) {
 	claims := standardClaims{
 		userToken.Email,
 		userToken.ID,
+		userToken.ReadOnly,
 		jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(Lifetime)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -109,7 +112,12 @@ func (tok *rsaToker) EncodeUser(userToken *UserToken) (string, error) {
 type UserToken struct {
 	ID    int32
 	Email string
+	// ReadOnly is a token that may only read: Authenticator turns it away from anything but GET, HEAD and OPTIONS.
+	ReadOnly bool
 }
+
+// readMethods are what a read-only token may send.
+var readMethods = map[string]bool{http.MethodGet: true, http.MethodHead: true, http.MethodOptions: true}
 
 func (tok *rsaToker) DecodeTokenString(tokenString string) (*UserToken, error) {
 
@@ -142,8 +150,9 @@ func (tok *rsaToker) DecodeTokenString(tokenString string) (*UserToken, error) {
 	}
 
 	return &UserToken{
-		ID:    claims.ID,
-		Email: claims.Email,
+		ID:       claims.ID,
+		Email:    claims.Email,
+		ReadOnly: claims.ReadOnly,
 	}, nil
 }
 
@@ -179,6 +188,11 @@ func (tok *rsaToker) Authenticator(next http.Handler) http.Handler {
 		if err != nil {
 			slog.Debug("request with a token that didn't verify", "path", r.URL.Path, "error", err)
 			unauthorized(w, r)
+			return
+		}
+		if userToken.ReadOnly && !readMethods[r.Method] {
+			slog.Debug("read-only token turned away", "user_id", userToken.ID, "method", r.Method, "path", r.URL.Path)
+			http.Error(w, "this token is read-only", http.StatusForbidden)
 			return
 		}
 

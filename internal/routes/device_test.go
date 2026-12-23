@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitea.deepak.science/deepak/taiga/internal/models"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 )
 
 type deviceStart struct {
@@ -195,4 +196,76 @@ func TestDeviceSignInWorksWithPasswordLoginOff(t *testing.T) {
 	var start deviceStart
 	require.NoError(t, json.Unmarshal(body, &start))
 	assert.True(t, strings.HasPrefix(start.VerificationURI, "http"), "an absolute link when auth.public_base_url is set: %s", start.VerificationURI)
+}
+
+func TestTokenFromTheAccountPage(t *testing.T) {
+	srv, m, toker := newAPI(t)
+	alice := newUserClient(t, srv, m, toker, "alice@example.com")
+	bob := newUserClient(t, srv, m, toker, "bob@example.com")
+	cli := &apiClient{t: t, srv: srv}
+
+	status, _ := cli.postJSON("/auth/sessions", `{"name":"cron"}`)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	status, _ = alice.postJSON("/auth/sessions", `{"name":"  "}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+
+	// signIn makes a token as alice, swaps it for an access token, and returns the session and a client holding that token.
+	signIn := func(body string) (models.CLIToken, *apiClient) {
+		t.Helper()
+		status, resp := alice.postJSON("/auth/sessions", body)
+		require.Equal(t, http.StatusCreated, status, string(resp))
+		var made models.CLIToken
+		require.NoError(t, json.Unmarshal(resp, &made))
+		require.NotEmpty(t, made.RefreshToken)
+		status, resp = cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, made.RefreshToken))
+		require.Equal(t, http.StatusOK, status, string(resp))
+		var fresh cliTokens
+		require.NoError(t, json.Unmarshal(resp, &fresh))
+		return made, &apiClient{t: t, srv: srv, token: fresh.Token}
+	}
+
+	reader, readOnly := signIn(`{"name":"nightly export","read_only":true}`)
+	assert.True(t, reader.ReadOnly)
+	writer, uploader := signIn(`{"name":"uploader"}`)
+	assert.False(t, writer.ReadOnly)
+
+	t.Run("a read-only token reads and nothing else", func(t *testing.T) {
+		status, _ := readOnly.get("/workouts")
+		assert.Equal(t, http.StatusOK, status)
+		status, _ = readOnly.get("/auth/sessions")
+		assert.Equal(t, http.StatusOK, status)
+		status, _ = readOnly.postJSON("/activity_files", `{}`)
+		assert.Equal(t, http.StatusForbidden, status)
+		status, _ = readOnly.postJSON("/auth/sessions", `{"name":"another"}`)
+		assert.Equal(t, http.StatusForbidden, status, "nor make itself a token that can write")
+		status, _ = readOnly.delete(fmt.Sprintf("/auth/sessions/%d", writer.ID))
+		assert.Equal(t, http.StatusForbidden, status)
+	})
+
+	t.Run("the other uploads", func(t *testing.T) {
+		status, _ := uploader.uploadFile(testsupport.EncodeFIT(t, routeDay, []testsupport.Split{{Meters: 2000, Seconds: 600}}))
+		assert.Equal(t, http.StatusCreated, status)
+	})
+
+	t.Run("listed without the token, and only to their owner", func(t *testing.T) {
+		status, body := alice.get("/auth/sessions")
+		require.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, string(body), reader.RefreshToken)
+		assert.NotContains(t, string(body), writer.RefreshToken)
+		var sessions []models.CLISession
+		require.NoError(t, json.Unmarshal(body, &sessions))
+		require.Len(t, sessions, 2)
+		status, body = bob.get("/auth/sessions")
+		require.Equal(t, http.StatusOK, status)
+		assert.JSONEq(t, `[]`, string(body))
+		status, _ = bob.delete(fmt.Sprintf("/auth/sessions/%d", reader.ID))
+		assert.Equal(t, http.StatusNotFound, status)
+	})
+
+	t.Run("revoked", func(t *testing.T) {
+		status, _ := alice.delete(fmt.Sprintf("/auth/sessions/%d", reader.ID))
+		require.Equal(t, http.StatusNoContent, status)
+		status, body := cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, reader.RefreshToken))
+		assert.Equal(t, "invalid_grant", oauthErrorOf(t, status, body))
+	})
 }

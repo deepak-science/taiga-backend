@@ -172,3 +172,45 @@ func TestCLISessionLapsesUnused(t *testing.T) {
 	assert.ErrorIs(t, err, models.ErrInvalidGrant)
 	assert.NoError(t, m.RevokeCLISessionByToken(ctx, "never-issued"), "already signed out")
 }
+
+func TestCreateCLIToken(t *testing.T) {
+	ctx := context.Background()
+	m := testsupport.NewModel(t)
+	alice := createUser(t, m, "alice@example.com")
+	bob := createUser(t, m, "bob@example.com")
+
+	for _, name := range []string{"", "   ", strings.Repeat("x", 65)} {
+		_, err := m.CreateCLIToken(ctx, name, false, deviceDay, alice)
+		assert.ErrorIs(t, err, models.ErrTokenName, "%q", name)
+	}
+
+	made, err := m.CreateCLIToken(ctx, "  nightly backup  ", true, deviceDay, alice)
+	require.NoError(t, err)
+	assert.Equal(t, "nightly backup", made.Name)
+	assert.True(t, made.ReadOnly)
+	assert.NotEmpty(t, made.RefreshToken)
+	assert.True(t, made.ExpiresAt.Time.Equal(deviceDay.Add(models.CLISessionTTL)))
+
+	writer, err := m.CreateCLIToken(ctx, "uploader", false, deviceDay, alice)
+	require.NoError(t, err)
+
+	sessions, err := m.CLISessions(ctx, alice)
+	require.NoError(t, err)
+	require.Len(t, sessions, 2)
+	none, err := m.CLISessions(ctx, bob)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	refreshed, err := m.RefreshCLISession(ctx, made.RefreshToken, deviceDay.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, alice.ID, refreshed.ID)
+	assert.True(t, refreshed.ReadOnly, "a read-only session's access tokens stay read-only")
+	refreshed, err = m.RefreshCLISession(ctx, writer.RefreshToken, deviceDay.Add(time.Hour))
+	require.NoError(t, err)
+	assert.False(t, refreshed.ReadOnly)
+
+	assert.True(t, models.IsNotFound(m.RevokeCLISession(ctx, made.ID, bob)), "not bob's to revoke")
+	require.NoError(t, m.RevokeCLISession(ctx, made.ID, alice))
+	_, err = m.RefreshCLISession(ctx, made.RefreshToken, deviceDay.Add(2*time.Hour))
+	assert.ErrorIs(t, err, models.ErrInvalidGrant)
+}

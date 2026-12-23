@@ -58,12 +58,13 @@ INSERT INTO
     token_hash,
     created_at,
     last_used_at,
-    expires_at
+    expires_at,
+    read_only
   )
 VALUES
-  ($1, $2, $3, $4, $4, $5)
+  ($1, $2, $3, $4, $4, $5, $6)
 RETURNING
-  id, user_id, name, token_hash, created_at, last_used_at, expires_at
+  id, user_id, name, token_hash, created_at, last_used_at, expires_at, read_only
 `
 
 type CreateCliSessionParams struct {
@@ -72,6 +73,7 @@ type CreateCliSessionParams struct {
 	TokenHash string             `json:"token_hash"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	ReadOnly  bool               `json:"read_only"`
 }
 
 func (q *Queries) CreateCliSession(ctx context.Context, arg *CreateCliSessionParams) (*CliSession, error) {
@@ -81,6 +83,7 @@ func (q *Queries) CreateCliSession(ctx context.Context, arg *CreateCliSessionPar
 		arg.TokenHash,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.ReadOnly,
 	)
 	var i CliSession
 	err := row.Scan(
@@ -91,6 +94,7 @@ func (q *Queries) CreateCliSession(ctx context.Context, arg *CreateCliSessionPar
 		&i.CreatedAt,
 		&i.LastUsedAt,
 		&i.ExpiresAt,
+		&i.ReadOnly,
 	)
 	return &i, err
 }
@@ -234,7 +238,7 @@ func (q *Queries) DenyDeviceAuthorization(ctx context.Context, arg *DenyDeviceAu
 
 const getCliSessionByHash = `-- name: GetCliSessionByHash :one
 SELECT
-  id, user_id, name, token_hash, created_at, last_used_at, expires_at
+  id, user_id, name, token_hash, created_at, last_used_at, expires_at, read_only
 FROM
   cli_sessions
 WHERE
@@ -252,6 +256,7 @@ func (q *Queries) GetCliSessionByHash(ctx context.Context, tokenHash string) (*C
 		&i.CreatedAt,
 		&i.LastUsedAt,
 		&i.ExpiresAt,
+		&i.ReadOnly,
 	)
 	return &i, err
 }
@@ -319,7 +324,7 @@ func (q *Queries) GetPendingDeviceAuthorization(ctx context.Context, arg *GetPen
 
 const listCliSessionsByUser = `-- name: ListCliSessionsByUser :many
 SELECT
-  id, user_id, name, token_hash, created_at, last_used_at, expires_at
+  id, user_id, name, token_hash, created_at, last_used_at, expires_at, read_only
 FROM
   cli_sessions
 WHERE
@@ -346,6 +351,7 @@ func (q *Queries) ListCliSessionsByUser(ctx context.Context, userID int32) ([]*C
 			&i.CreatedAt,
 			&i.LastUsedAt,
 			&i.ExpiresAt,
+			&i.ReadOnly,
 		); err != nil {
 			return nil, err
 		}

@@ -42,7 +42,7 @@ What keeps strangers out today is the network: being on the LAN or the tailnet. 
 | Household member, browser | authentik (`household` group) through OIDC, or a password from `useradd` | A 2-hour JWT (`tokens.Lifetime`) in `localStorage` (`src/auth.ts` in taiga-frontend). There's no cookie session. |
 | Household member, `taco` | Device flow approved in the browser (`docs/cli-sign-in.md`), or `taco login --email` | A refresh token for a `cli_sessions` row that lasts 90 days unused, restarted by each refresh and never rotated (`models.CLISessionTTL`, `RefreshCLISession`), plus 2-hour JWTs. Kept in `~/.config/taco/credentials.json`, mode 0600 (taiga-cliclient `credentials.py`). |
 | Admin | Any of the above, plus `users.is_admin` or a verified email in `auth.admins` | `/admin/*`, read from the database on each request (`docs/admin.md`). |
-| A cron job (M14, not built) | A token made on the account page | Would be a long-lived `cli_sessions` credential on a machine nobody watches. |
+| A cron job (M14) | A token made on the account page (`POST /auth/sessions`) | A long-lived `cli_sessions` credential on a machine nobody watches, the same 90 days unused as any session; upload-and-read unless made `read_only`. |
 
 The JWT carries only `id` and `email` and is checked by signature, expiry, issuer and audience (`DecodeTokenString`, `internal/tokens/tokens.go`); the M4 rename in item 8 depends on those last two. Nothing in it ties it to a session, so revoking a CLI session (`DELETE /auth/sessions/{id}`, `DELETE /admin/accounts/{id}/sessions`) leaves that session's last access token working for up to two hours, as `docs/admin.md` already says.
 
@@ -270,7 +270,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 17. **Quotas** (backend, M). Files and bytes per user a day, jobs queued, `POST /workouts/reprocess` at most hourly.
 - [ ] 18. **Fuzz the readers** (backend, M). Native fuzz targets for FIT, TCX and Endomondo, seeded from `testsupport`; a subprocess with rlimits only if they find memory blowups a size cap can't stop.
 - [ ] 19. **Separate keys** (backend + homelab, M). `sources.key_path` for the sealing key, and a `kid` with a second verification key, so the JWT key can rotate without reconnecting COROS or signing everyone out.
-- [ ] 20. **M14's cron token** (backend + frontend + taco, M; after 8). Named, expiring, read-only by default, listed and revoked with the CLI sessions.
+- [ ] 20. **M14's cron token** (backend + frontend + taco, M; after 8). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Which default holds, and the expiry, are still to settle before exposure.
 - [ ] 21. **Recent sign-ins on the account page** (backend + frontend, S; after 10).
 - [ ] 22. **Password policy for open registration** (backend, S). Minimum length on `POST /auth/register`, a taken email as 409; only if registration is ever opened.
 ```
