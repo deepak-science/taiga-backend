@@ -81,7 +81,7 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 
 ## M12 — Workout names
 
-- [ ] `taco workouts` doesn't show the name yet.
+- [x] `taco workouts` shows the name (taiga-cliclient#64).
 - [ ] **Renaming a workout** in the browser and `taco`: the API has it (`"name"` in `PUT /workouts/{id}/corrections`, archived under M12).
 - [ ] **A sub-sport correction** beside the sport one: a corrected sport keeps the file's sub-sport, so an `indoor_walking` file corrected to a run is still "Indoor walk", and a strength session corrected to a run is still "Strength workout" (only the run and ride nouns give way to a corrected sport). A title fixes the name; a sub-sport correction would fix it at its root, and would also decide whether the workout is scored (a treadmill run isn't), so it's the larger change.
 - [ ] **More than time of day**, later and only while still deterministic: the route's name ("Saturday morning Lake loop"). With nearly every run in one town the place stops telling runs apart, which is when the route's name would earn its spot.
