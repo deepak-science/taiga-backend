@@ -234,7 +234,7 @@ func TestTokenFromTheAccountPage(t *testing.T) {
 		assert.Equal(t, http.StatusOK, status)
 		status, _ = readOnly.get("/auth/sessions")
 		assert.Equal(t, http.StatusOK, status)
-		status, _ = readOnly.uploadFile(testsupport.EncodeFIT(t, routeDay, []testsupport.Split{{Meters: 2000, Seconds: 600}}))
+		status, _ = readOnly.postJSON("/activity_files", `{}`)
 		assert.Equal(t, http.StatusForbidden, status)
 		status, _ = readOnly.postJSON("/auth/sessions", `{"name":"another"}`)
 		assert.Equal(t, http.StatusForbidden, status, "nor make itself a token that can write")
