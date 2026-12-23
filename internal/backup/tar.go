@@ -257,9 +257,9 @@ func ReadWithin(r io.Reader, store func(hash string, content io.Reader) error, d
 			return nil, fmt.Errorf("%w: file %s is listed but not there; the archive may be cut short", ErrInvalid, f.SHA256)
 		}
 	}
-	a.Data.Version = a.Manifest.Version
+	a.Version = a.Manifest.Version
 	for i := range a.Accounts {
-		a.Accounts[i].Data.Version = a.Manifest.Version
+		a.Accounts[i].Version = a.Manifest.Version
 	}
 	return a, nil
 }
