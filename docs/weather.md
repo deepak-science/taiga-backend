@@ -65,3 +65,16 @@ A fetch that keeps failing ends up dead under `GET /jobs?state=dead` and is left
 `precipitation_mm` is what fell from three hours before the start to the end: the models are poor at rain by the hour, so read it as "a wet outing or not".
 
 How far to trust it: against stations, ERA5's temperature was typically within 1°C, its wind direction within 45° nine times in ten, and its dew point good in humid air but several degrees too humid on hot afternoons in dry country.
+
+## In the workout list
+
+`GET /workouts` gives each workout a `weather` summary for a list column, from the same best source, so a list needs no request per row:
+
+```json
+"weather": {"temperature_c": 5.75, "wind_speed_mps": 2.9, "wind_direction_deg": 308.3}
+```
+
+`temperature_c` and `wind_speed_mps` are the mean of the start and the end.
+`wind_direction_deg` is the direction of the mean of the two wind vectors, so a wind from 350° then 10° reads as about north, not south; it is null when the two cancel (under 0.05 m/s of mean wind, as when it swung right round or there was none).
+`weather` is null for a workout no source has answered for.
+It is read for the whole page in one query, by the user and the span of the page's start times.

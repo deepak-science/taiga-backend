@@ -140,3 +140,23 @@ WHERE
 ORDER BY
   workout_id,
   source;
+
+-- name: ListWorkoutWeatherInWindow :many
+-- Every source's reading for the user's workouts starting in [window_from, window_to], for a list to summarise without asking per workout.
+SELECT
+  workout_weather.workout_id,
+  workout_weather.source,
+  workout_weather.start_temperature_c,
+  workout_weather.start_wind_speed_mps,
+  workout_weather.start_wind_direction_deg,
+  workout_weather.end_temperature_c,
+  workout_weather.end_wind_speed_mps,
+  workout_weather.end_wind_direction_deg
+FROM
+  workout_weather
+  JOIN workouts ON workouts.id = workout_weather.workout_id
+WHERE
+  workout_weather.user_id = sqlc.arg(user_id)
+  AND workouts.user_id = sqlc.arg(user_id)
+  AND workouts.start_time >= sqlc.arg(window_from)
+  AND workouts.start_time <= sqlc.arg(window_to);

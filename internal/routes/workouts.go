@@ -76,10 +76,11 @@ func getWorkoutFunc(m models.Model) http.HandlerFunc {
 	}
 }
 
-// listedWorkout is a workout with the medals its segments hold, so a list can show them without fetching each workout's segments.
+// listedWorkout is a workout with the medals its segments hold and a summary of its weather, so a list can show them without fetching each workout's segments or weather.
 type listedWorkout struct {
 	*models.Workout
-	Medals []*models.SegmentMedal `json:"medals"`
+	Medals  []*models.SegmentMedal `json:"medals"`
+	Weather *models.WeatherSummary `json:"weather"`
 }
 
 func getWorkoutsFunc(m models.Model) http.HandlerFunc {
@@ -113,13 +114,18 @@ func getWorkoutsFunc(m models.Model) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
+		summaries, err := m.WeatherSummaries(ctx, workouts, userToken)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
 		listed := make([]listedWorkout, 0, len(workouts))
 		for _, workout := range workouts {
 			held := medals[workout.ID]
 			if held == nil {
 				held = []*models.SegmentMedal{}
 			}
-			listed = append(listed, listedWorkout{Workout: workout, Medals: held})
+			listed = append(listed, listedWorkout{Workout: workout, Medals: held, Weather: summaries[workout.ID]})
 		}
 
 		w.Header().Add("Content-Type", "application/json")
