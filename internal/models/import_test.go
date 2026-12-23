@@ -424,3 +424,62 @@ func TestImportFromBeforeTitlesKeepsTheAccountsTitle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.NameOverride)
 }
+
+func TestImportRefusesCorrectionsTheEndpointWould(t *testing.T) {
+	src := newImportSide(t, "alice@example.com")
+	richAccount(t, src)
+	for name, c := range map[string]backup.Correction{
+		"unknown sport":      {Sport: "jogging"},
+		"sport's case":       {Sport: "Running"},
+		"reason too long":    {ExcludedReason: strings.Repeat("x", models.MaxExcludedReasonLength+1)},
+		"title too long":     {Name: strings.Repeat("x", models.MaxWorkoutNameLength+1)},
+		"title in runes":     {Name: strings.Repeat("é", models.MaxWorkoutNameLength+1)},
+		"title past the cap": {Name: strings.Repeat("x", 250)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			archive := src.export(t)
+			require.Len(t, archive.Corrections, 1)
+			c.File = archive.Corrections[0].File
+			archive.Corrections[0] = c
+			dst := newImportSide(t, "bob@example.com")
+			_, err := dst.m.ImportAccount(t.Context(), &archive.Data, src.repo, day1, dst.user)
+			require.ErrorIs(t, err, backup.ErrInvalid)
+			var invalid *models.InvalidCorrectionsError
+			assert.ErrorAs(t, err, &invalid)
+			assert.Contains(t, err.Error(), c.File, "it says which workout")
+			files, err := dst.m.ActivityFiles(t.Context(), dst.user)
+			require.NoError(t, err)
+			assert.Empty(t, files, "refused before anything is written")
+		})
+	}
+}
+
+func TestImportTrimsCorrections(t *testing.T) {
+	ctx := t.Context()
+	fit := testsupport.EncodeFIT(t, day1, importSplits)
+	src := newImportSide(t, "alice@example.com")
+	w := src.upload(t, fit, day1)
+	_, err := src.m.CorrectWorkout(ctx, w.ID, models.Corrections{Sport: "walking"}, src.user, src.repo)
+	require.NoError(t, err)
+	archive := src.export(t)
+	require.Len(t, archive.Corrections, 1)
+	// A title of the longest length the endpoint takes, padded as a hand edit might leave it.
+	title := strings.Repeat("x", models.MaxWorkoutNameLength)
+	archive.Corrections[0].Sport = " walking\n"
+	archive.Corrections[0].ExcludedReason = "  ran with a friend "
+	archive.Corrections[0].Name = "\t" + title + "  "
+
+	dst := newImportSide(t, "bob@example.com")
+	report := dst.importFrom(t, src, archive)
+	assert.Equal(t, 1, report.Corrections)
+	got, err := dst.m.Workouts(ctx, models.WorkoutQuery{}, dst.user)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "walking", got[0].Sport)
+	assert.Equal(t, "ran with a friend", got[0].UserExcludedReason)
+	assert.Equal(t, title, got[0].NameOverride)
+	assert.Equal(t, title, got[0].Name)
+
+	report = dst.importFrom(t, src, archive)
+	assert.Zero(t, report.Corrections, "the trimmed values are what the account already has")
+}

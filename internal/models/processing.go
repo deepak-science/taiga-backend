@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gitea.deepak.science/deepak/taiga/internal/db"
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
@@ -117,6 +119,35 @@ type Corrections struct {
 	ExcludedReason string `json:"excluded_reason"`
 	// Name is the user's title for the workout, which wins over the derived name; empty gives the derived one back.
 	Name string `json:"name"`
+}
+
+// MaxExcludedReasonLength matches the excluded_reason and user_excluded_reason columns.
+const MaxExcludedReasonLength = 64
+
+// MaxWorkoutNameLength is a user's title for a workout, as long as a route's or stretch's name.
+const MaxWorkoutNameLength = 100
+
+// InvalidCorrectionsError says why corrections can't be kept, in words fit for whoever sent them.
+type InvalidCorrectionsError struct{ reason string }
+
+func (e *InvalidCorrectionsError) Error() string { return e.reason }
+
+// Normalized is the corrections trimmed, or an *InvalidCorrectionsError for a sport FIT doesn't name or a reason or title too long.
+// PUT /workouts/{id}/corrections and an import both go through it, so an archive can't put in what the endpoint would refuse.
+func (c Corrections) Normalized() (Corrections, error) {
+	c.Sport = strings.TrimSpace(c.Sport)
+	c.ExcludedReason = strings.TrimSpace(c.ExcludedReason)
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Sport != "" && !workouts.KnownSport(c.Sport) {
+		return c, &InvalidCorrectionsError{fmt.Sprintf("unknown sport %q: use a FIT sport name such as running, walking or cycling", c.Sport)}
+	}
+	if utf8.RuneCountInString(c.ExcludedReason) > MaxExcludedReasonLength {
+		return c, &InvalidCorrectionsError{fmt.Sprintf("excluded_reason must be at most %d characters", MaxExcludedReasonLength)}
+	}
+	if utf8.RuneCountInString(c.Name) > MaxWorkoutNameLength {
+		return c, &InvalidCorrectionsError{fmt.Sprintf("name must be at most %d characters", MaxWorkoutNameLength)}
+	}
+	return c, nil
 }
 
 func correctionsOf(w *Workout) Corrections {
