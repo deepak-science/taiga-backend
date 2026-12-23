@@ -55,6 +55,11 @@ Average, max and min HR per workout are stored (M16).
 COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Google Fit TCX upload by hand.
 
 - [ ] COROS promises nothing about its replies, and reworded the FIT tools' five days before the first run against it (`docs/sources.md`, "How much of this will hold"). The terms are still unread.
+- [ ] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing`.
+  - Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone.
+  - `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only), with a homelab alert that fires within the hour.
+  - A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it.
+  - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
 - [ ] Pickleball arrives as FIT sport `racket`, so it is named "Madison evening racket"; `sportNouns` has no better word for it.
 - [ ] **History.** A new connection starts a week back, since older runs are already here from exports and each file asked for counts against the 50 a day. To backfill a fresh account: walk back in windows, and match on start time first so a run already held costs no request.
 - [ ] **Which sports.** Everything comes across, as an export does. A per-connection list of sport codes (100–103 running, 900 walking) would keep the rest out.
