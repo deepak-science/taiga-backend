@@ -147,6 +147,10 @@ func (m *storeModel) importData(ctx context.Context, d *backup.Data, fileRepo fi
 		if err != nil {
 			return nil, err
 		}
+		// An archive from before titles says nothing about them, so the account's stays.
+		if !d.StatesTitles() {
+			c.Name = w.NameOverride
+		}
 		if w.SportOverride == c.Sport && w.UserExcludedReason == c.ExcludedReason && w.NameOverride == c.Name {
 			continue
 		}
