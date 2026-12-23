@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -203,4 +204,85 @@ func (m *storeModel) WorkoutWeather(ctx context.Context, workoutID int32, userTo
 		return weather.Rank(readings[i].Source) < weather.Rank(readings[j].Source)
 	})
 	return &WorkoutWeather{WeatherReading: readings[0], Sources: readings}, nil
+}
+
+// WeatherSummary is the weather a workout list shows beside each workout: the best source's reading, the mean of its start and end.
+type WeatherSummary struct {
+	TemperatureC float64 `json:"temperature_c"`
+	WindSpeedMPS float64 `json:"wind_speed_mps"`
+	// WindDirectionDeg is where the wind came from, clockwise from north, as the mean of the two wind vectors; nil when they cancel, as in calm air.
+	WindDirectionDeg *float64 `json:"wind_direction_deg"`
+}
+
+// WeatherSummaries gives the summary for each of the listed workouts that some source has answered for, keyed by workout id, in one query whatever the list's length.
+func (m *storeModel) WeatherSummaries(ctx context.Context, listed []*Workout, userToken *tokens.UserToken) (map[int32]*WeatherSummary, error) {
+	wanted := map[int32]bool{}
+	var from, to time.Time
+	for _, w := range listed {
+		if !w.StartTime.Valid {
+			continue
+		}
+		wanted[w.ID] = true
+		start := w.StartTime.Time.UTC()
+		if from.IsZero() || start.Before(from) {
+			from = start
+		}
+		if to.IsZero() || start.After(to) {
+			to = start
+		}
+	}
+	summaries := map[int32]*WeatherSummary{}
+	if len(wanted) == 0 {
+		return summaries, nil
+	}
+	querier, err := m.store.GetQuerier()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := querier.ListWorkoutWeatherInWindow(ctx, &db.ListWorkoutWeatherInWindowParams{
+		UserID:     userToken.ID,
+		WindowFrom: timestamptz(from),
+		WindowTo:   timestamptz(to),
+	})
+	if err != nil {
+		return nil, err
+	}
+	best := map[int32]*db.ListWorkoutWeatherInWindowRow{}
+	for _, row := range rows {
+		if !wanted[row.WorkoutID] {
+			continue
+		}
+		if held, ok := best[row.WorkoutID]; !ok || weather.Rank(row.Source) < weather.Rank(held.Source) {
+			best[row.WorkoutID] = row
+		}
+	}
+	for id, row := range best {
+		summaries[id] = summarizeWeather(
+			weather.Conditions{TemperatureC: row.StartTemperatureC, WindSpeedMPS: row.StartWindSpeedMps, WindDirectionDeg: row.StartWindDirectionDeg},
+			weather.Conditions{TemperatureC: row.EndTemperatureC, WindSpeedMPS: row.EndWindSpeedMps, WindDirectionDeg: row.EndWindDirectionDeg},
+		)
+	}
+	return summaries, nil
+}
+
+// calmWind is the mean wind, in m/s, below which its direction says nothing.
+const calmWind = 0.05
+
+// summarizeWeather takes the mean of the start and end: temperature and wind speed plainly, the direction as the mean of the two wind vectors, so north-northeast and north-northwest give north and not south.
+func summarizeWeather(start, end weather.Conditions) *WeatherSummary {
+	s := &WeatherSummary{
+		TemperatureC: (start.TemperatureC + end.TemperatureC) / 2,
+		WindSpeedMPS: (start.WindSpeedMPS + end.WindSpeedMPS) / 2,
+	}
+	var north, east float64
+	for _, c := range []weather.Conditions{start, end} {
+		rad := c.WindDirectionDeg * math.Pi / 180
+		north += c.WindSpeedMPS * math.Cos(rad) / 2
+		east += c.WindSpeedMPS * math.Sin(rad) / 2
+	}
+	if math.Hypot(north, east) >= calmWind {
+		deg := math.Mod(math.Atan2(east, north)*180/math.Pi+360, 360)
+		s.WindDirectionDeg = &deg
+	}
+	return s
 }

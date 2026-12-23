@@ -160,6 +160,8 @@ type Model interface {
 	EnqueueFetchWeather(ctx context.Context, workoutID int32, now time.Time, userToken *tokens.UserToken) error
 	FetchWeather(ctx context.Context, workoutID int32, provider weather.Provider, now time.Time, userToken *tokens.UserToken) error
 	WorkoutWeather(ctx context.Context, workoutID int32, userToken *tokens.UserToken) (*WorkoutWeather, error)
+	// WeatherSummaries is the best source's start-and-end mean for each listed workout that has a reading, keyed by workout id.
+	WeatherSummaries(ctx context.Context, listed []*Workout, userToken *tokens.UserToken) (map[int32]*WeatherSummary, error)
 	// Export is the user's backup (internal/backup) but the files' bytes; fetched false leaves out weather and COROS's figures.
 	Export(ctx context.Context, fetched bool, now time.Time, userToken *tokens.UserToken) (*backup.Archive, error)
 	// ExportDeployment is every account's, with their password hashes and linked sign-ins, for cmd/backup.

@@ -114,7 +114,7 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
-- [ ] **Showing it**: as an optional column in the list and `taco workouts`; a wind arrow on the map, since direction only means something against the route. The arrow takes the mean speed and the mean direction as a vector, and shows how steady the wind was (steadiness, or constancy: the vector mean speed over the plain mean speed, 1 for a wind that held and near 0 for one that swung round) by how wide it fans, so a wind that turned from north to south doesn't read as calm or as one direction.
+- [ ] **Showing it**: as an optional column in the list and `taco workouts` (`GET /workouts` carries each workout's `weather`, the start-and-end mean of temperature, wind speed and wind direction as a vector); a wind arrow on the map, since direction only means something against the route. The arrow takes the mean speed and the mean direction as a vector, and shows how steady the wind was (steadiness, or constancy: the vector mean speed over the plain mean speed, 1 for a wind that held and near 0 for one that swung round) by how wide it fans, so a wind that turned from north to south doesn't read as calm or as one direction.
 - [ ] **Using it**, which is the point:
   - Filter and group by conditions: best 5k above 25°C, this route on cold days.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.

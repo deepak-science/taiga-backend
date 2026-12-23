@@ -485,6 +485,25 @@ func TestWorkoutWeather(t *testing.T) {
 	assert.Equal(t, weather.SourceERA5, found.Sources[0].Source, "best first")
 	assert.Equal(t, weather.SourceDefault, found.Sources[1].Source)
 
+	// The list carries ERA5's start-and-end mean, so a weather column needs no request per row.
+	status, body = alice.get("/workouts")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var listed []struct {
+		ID      int32 `json:"id"`
+		Weather *struct {
+			TemperatureC     *float64 `json:"temperature_c"`
+			WindSpeedMPS     *float64 `json:"wind_speed_mps"`
+			WindDirectionDeg *float64 `json:"wind_direction_deg"`
+		} `json:"weather"`
+	}
+	require.NoError(t, json.Unmarshal(body, &listed))
+	require.Len(t, listed, 1)
+	require.NotNil(t, listed[0].Weather)
+	require.NotNil(t, listed[0].Weather.TemperatureC)
+	assert.InDelta(t, (*found.Start.TemperatureC+*found.End.TemperatureC)/2, *listed[0].Weather.TemperatureC, 1e-9)
+	assert.NotNil(t, listed[0].Weather.WindSpeedMPS)
+	assert.Contains(t, string(body), `"wind_direction_deg"`)
+
 	status, _ = bob.get(path)
 	assert.Equal(t, http.StatusNotFound, status)
 

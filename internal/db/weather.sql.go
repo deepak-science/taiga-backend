@@ -219,6 +219,73 @@ func (q *Queries) ListWorkoutWeatherByUser(ctx context.Context, userID int32) ([
 	return items, nil
 }
 
+const listWorkoutWeatherInWindow = `-- name: ListWorkoutWeatherInWindow :many
+SELECT
+  workout_weather.workout_id,
+  workout_weather.source,
+  workout_weather.start_temperature_c,
+  workout_weather.start_wind_speed_mps,
+  workout_weather.start_wind_direction_deg,
+  workout_weather.end_temperature_c,
+  workout_weather.end_wind_speed_mps,
+  workout_weather.end_wind_direction_deg
+FROM
+  workout_weather
+  JOIN workouts ON workouts.id = workout_weather.workout_id
+WHERE
+  workout_weather.user_id = $1
+  AND workouts.user_id = $1
+  AND workouts.start_time >= $2
+  AND workouts.start_time <= $3
+`
+
+type ListWorkoutWeatherInWindowParams struct {
+	UserID     int32              `json:"user_id"`
+	WindowFrom pgtype.Timestamptz `json:"window_from"`
+	WindowTo   pgtype.Timestamptz `json:"window_to"`
+}
+
+type ListWorkoutWeatherInWindowRow struct {
+	WorkoutID             int32   `json:"workout_id"`
+	Source                string  `json:"source"`
+	StartTemperatureC     float64 `json:"start_temperature_c"`
+	StartWindSpeedMps     float64 `json:"start_wind_speed_mps"`
+	StartWindDirectionDeg float64 `json:"start_wind_direction_deg"`
+	EndTemperatureC       float64 `json:"end_temperature_c"`
+	EndWindSpeedMps       float64 `json:"end_wind_speed_mps"`
+	EndWindDirectionDeg   float64 `json:"end_wind_direction_deg"`
+}
+
+// Every source's reading for the user's workouts starting in [window_from, window_to], for a list to summarise without asking per workout.
+func (q *Queries) ListWorkoutWeatherInWindow(ctx context.Context, arg *ListWorkoutWeatherInWindowParams) ([]*ListWorkoutWeatherInWindowRow, error) {
+	rows, err := q.db.Query(ctx, listWorkoutWeatherInWindow, arg.UserID, arg.WindowFrom, arg.WindowTo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListWorkoutWeatherInWindowRow{}
+	for rows.Next() {
+		var i ListWorkoutWeatherInWindowRow
+		if err := rows.Scan(
+			&i.WorkoutID,
+			&i.Source,
+			&i.StartTemperatureC,
+			&i.StartWindSpeedMps,
+			&i.StartWindDirectionDeg,
+			&i.EndTemperatureC,
+			&i.EndWindSpeedMps,
+			&i.EndWindDirectionDeg,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertWorkoutWeather = `-- name: UpsertWorkoutWeather :exec
 INSERT INTO
   workout_weather (

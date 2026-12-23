@@ -225,6 +225,8 @@ type Querier interface {
 	ListWorkoutTracksByUserAndSport(ctx context.Context, arg *ListWorkoutTracksByUserAndSportParams) ([]*ListWorkoutTracksByUserAndSportRow, error)
 	ListWorkoutWeather(ctx context.Context, arg *ListWorkoutWeatherParams) ([]*WorkoutWeather, error)
 	ListWorkoutWeatherByUser(ctx context.Context, userID int32) ([]*WorkoutWeather, error)
+	// Every source's reading for the user's workouts starting in [window_from, window_to], for a list to summarise without asking per workout.
+	ListWorkoutWeatherInWindow(ctx context.Context, arg *ListWorkoutWeatherInWindowParams) ([]*ListWorkoutWeatherInWindowRow, error)
 	ListWorkoutsByUser(ctx context.Context, userID int32) ([]*Workout, error)
 	// Starting in [window_from, window_to); callers pass far-off bounds for an open end, so the same SQL runs on SQLite.
 	ListWorkoutsByUserInWindow(ctx context.Context, arg *ListWorkoutsByUserInWindowParams) ([]*Workout, error)
