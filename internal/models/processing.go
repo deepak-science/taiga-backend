@@ -115,10 +115,20 @@ type Corrections struct {
 	Sport string `json:"sport"`
 	// ExcludedReason keeps the workout out of best efforts, routes and stats, e.g. "ran with a friend"; empty counts it, unless processing excluded it.
 	ExcludedReason string `json:"excluded_reason"`
+	// Name is the user's title for the workout, which wins over the derived name; empty gives the derived one back.
+	Name string `json:"name"`
 }
 
 func correctionsOf(w *Workout) Corrections {
-	return Corrections{Sport: w.SportOverride, ExcludedReason: w.UserExcludedReason}
+	return Corrections{Sport: w.SportOverride, ExcludedReason: w.UserExcludedReason, Name: w.NameOverride}
+}
+
+// name is the user's title if they gave one, else the name derived from the corrected summary.
+func (c Corrections) name(s *workouts.RunSummary) string {
+	if c.Name != "" {
+		return c.Name
+	}
+	return s.Name()
 }
 
 // apply leaves the file's sub-sport alone, so a treadmill session corrected to a walk is still indoors.
@@ -190,8 +200,9 @@ func (m *storeModel) rebuild(ctx context.Context, workout *Workout, corrections 
 			Source:             s.Source,
 			SportOverride:      corrections.Sport,
 			UserExcludedReason: corrections.ExcludedReason,
-			// Named after the corrections, so a run corrected to a walk is called one.
-			Name:             s.Name(),
+			NameOverride:       corrections.Name,
+			// Named after the corrections, so a run corrected to a walk is called one, and the user's title wins over both.
+			Name:             corrections.name(&s),
 			Place:            s.Place,
 			Timezone:         s.Timezone,
 			UtcOffsetSeconds: s.UTCOffsetSeconds,

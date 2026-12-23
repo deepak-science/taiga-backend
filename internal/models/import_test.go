@@ -113,7 +113,7 @@ func richAccount(t *testing.T, s *importSide) {
 	require.NoError(t, err)
 	_, err = s.m.SetRouteOverride(ctx, elsewhere.ID, nil, s.user)
 	require.NoError(t, err)
-	_, err = s.m.CorrectWorkout(ctx, second.ID, models.Corrections{ExcludedReason: "ran with a friend"}, s.user, s.repo)
+	_, err = s.m.CorrectWorkout(ctx, second.ID, models.Corrections{ExcludedReason: "ran with a friend", Name: "Long run with Sam"}, s.user, s.repo)
 	require.NoError(t, err)
 	_, err = s.m.CreateStretch(ctx, models.NewStretch{Name: "The hill", WorkoutID: first.ID, StartMeters: 500, EndMeters: 1500}, s.user)
 	require.NoError(t, err)

@@ -147,10 +147,10 @@ func (m *storeModel) importData(ctx context.Context, d *backup.Data, fileRepo fi
 		if err != nil {
 			return nil, err
 		}
-		if w.SportOverride == c.Sport && w.UserExcludedReason == c.ExcludedReason {
+		if w.SportOverride == c.Sport && w.UserExcludedReason == c.ExcludedReason && w.NameOverride == c.Name {
 			continue
 		}
-		if _, err := m.CorrectWorkout(ctx, id, Corrections{Sport: c.Sport, ExcludedReason: c.ExcludedReason}, token, fileRepo); err != nil {
+		if _, err := m.CorrectWorkout(ctx, id, Corrections{Sport: c.Sport, ExcludedReason: c.ExcludedReason, Name: c.Name}, token, fileRepo); err != nil {
 			return nil, fmt.Errorf("correcting the workout from %s: %w", c.File, err)
 		}
 		report.Corrections++

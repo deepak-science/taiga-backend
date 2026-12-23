@@ -11,8 +11,8 @@ import (
 const Format = "taiga-backup"
 
 // Version is the format this code writes; Read takes any version up to it.
-// 2 added an account's admin.
-const Version = 2
+// 2 added an account's admin, 3 a correction's name.
+const Version = 3
 
 // The two kinds of archive: one user's export, and a whole deployment's backup.
 const (
@@ -166,6 +166,8 @@ type Correction struct {
 	File           string `json:"file"`
 	Sport          string `json:"sport,omitempty"`
 	ExcludedReason string `json:"excluded_reason,omitempty"`
+	// Name is the user's title for the workout, from version 3.
+	Name string `json:"name,omitempty"`
 }
 
 type Stretch struct {

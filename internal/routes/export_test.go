@@ -71,7 +71,7 @@ func TestExport(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, body = alice.put(fmt.Sprintf("/workouts/%d/route/override", elsewhere), `{"route_id":null}`)
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = alice.put(fmt.Sprintf("/workouts/%d/corrections", second), `{"excluded_reason":"ran with a friend"}`)
+	status, body = alice.put(fmt.Sprintf("/workouts/%d/corrections", second), `{"excluded_reason":"ran with a friend","name":"Long run with Sam"}`)
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, body = alice.postJSON("/stretches", fmt.Sprintf(`{"name":"The hill","workout_id":%d,"start_m":500,"end_m":1500}`, first))
 	require.Equal(t, http.StatusCreated, status, string(body))
@@ -104,7 +104,7 @@ func TestExport(t *testing.T) {
 	require.Len(t, a.Workouts, 1)
 	assert.Equal(t, 3.0, *a.Workouts[0].DistanceMiles)
 
-	assert.Equal(t, []backup.Correction{{File: hash(secondFIT), ExcludedReason: "ran with a friend"}}, a.Corrections)
+	assert.Equal(t, []backup.Correction{{File: hash(secondFIT), ExcludedReason: "ran with a friend", Name: "Long run with Sam"}}, a.Corrections)
 
 	require.Len(t, a.Stretches, 1)
 	assert.Equal(t, "The hill", a.Stretches[0].Name)

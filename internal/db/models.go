@@ -239,6 +239,7 @@ type Workout struct {
 	AvgVerticalRatioPct      *float64           `json:"avg_vertical_ratio_pct"`
 	JitterRouteID            *int32             `json:"jitter_route_id"`
 	JitterRouteMiles         *float64           `json:"jitter_route_miles"`
+	NameOverride             string             `json:"name_override"`
 }
 
 type WorkoutLap struct {
