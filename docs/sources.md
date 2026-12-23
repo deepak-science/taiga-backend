@@ -121,7 +121,7 @@ taiga asks for that scope because there is no narrower one, and calls three tool
 
 - `querySportRecords`, to list activities;
 - `queryActivityFitFileDownloadUrls`, to get a file's link;
-- `getActivityDetail`, for COROS's own figures on an activity.
+- `queryActivitySummary`, for COROS's own figures on an activity.
 
 What reaches COROS is the account's own sign-in, the dates asked about, and the ids of activities fetched. Nothing from taiga's side: no workouts, no other users.
 
@@ -195,7 +195,10 @@ Activity FIT file download URL(s):
 - For an activity still being recorded, COROS documents the reply `This activity is still in progress; the FIT file is available after it ends.` taiga matches "still in progress".
 - **What it says at the daily limit has not been seen.** taiga treats a reply that mentions "limit" and has no link as the limit; anything else without a link is a failed sync.
 
-### `getActivityDetail`
+### `queryActivitySummary`
+
+This was `getActivityDetail` until December 2026, when COROS dropped it for this and a new `queryActivityDetail` (devices, gear, weather, recovery heart rate), which taiga doesn't call.
+The reply below is the old tool's; the new one's hasn't been seen yet, so a reply taiga can't read is logged whole (`coros: activity …: reply taiga couldn't read: …`).
 
 Asked with `{"labelId": "…", "sportType": 100}`. The reply is a JSON string like the list, a heading and then a line a figure:
 

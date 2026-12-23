@@ -32,7 +32,7 @@ const (
 	// The server's tools also write to the account (training plans, scheduled workouts); these three reads are the only ones this package may call.
 	toolList     = "querySportRecords"
 	toolFileURLs = "queryActivityFitFileDownloadUrls"
-	toolDetail   = "getActivityDetail"
+	toolDetail   = "queryActivitySummary"
 
 	// More than a window should ever hold; a full page means some were left out.
 	listLimit = 200

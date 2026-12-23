@@ -3,6 +3,7 @@ package coros
 import (
 	"context"
 	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -222,5 +223,10 @@ func (s *Session) Detail(ctx context.Context, a Activity) (*Detail, error) {
 	if failed {
 		return nil, fmt.Errorf("%w: activity %s: %s", ErrNoDetail, a.ID, brief(text))
 	}
-	return parseDetail(text)
+	d, err := parseDetail(text)
+	if err != nil {
+		// The error carries only an excerpt; the whole reply is how a changed wording gets read.
+		log.Printf("coros: activity %s: reply taiga couldn't read: %s", a.ID, strconv.Quote(text))
+	}
+	return d, err
 }
