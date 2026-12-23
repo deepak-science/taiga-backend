@@ -8,14 +8,11 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
-	"gitea.deepak.science/deepak/taiga/internal/workouts"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -497,12 +494,6 @@ func getWorkoutCOROSFunc(m models.Model) http.HandlerFunc {
 	}
 }
 
-// maxExcludedReasonLength matches the excluded_reason column.
-const maxExcludedReasonLength = 64
-
-// maxWorkoutNameLength is a user's title for a workout, as long as a route's or stretch's name.
-const maxWorkoutNameLength = 100
-
 // putCorrectionsFunc replaces a file-backed workout's corrections and returns it reprocessed with them; a field left out or empty clears that correction.
 func putCorrectionsFunc(m models.Model, fileRepo filerepo.FileRepo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -526,19 +517,9 @@ func putCorrectionsFunc(m models.Model, fileRepo filerepo.FileRepo) http.Handler
 			badRequestError(w, err)
 			return
 		}
-		corrections.Sport = strings.TrimSpace(corrections.Sport)
-		corrections.ExcludedReason = strings.TrimSpace(corrections.ExcludedReason)
-		corrections.Name = strings.TrimSpace(corrections.Name)
-		if corrections.Sport != "" && !workouts.KnownSport(corrections.Sport) {
-			http.Error(w, fmt.Sprintf("unknown sport %q: use a FIT sport name such as running, walking or cycling", corrections.Sport), http.StatusBadRequest)
-			return
-		}
-		if utf8.RuneCountInString(corrections.ExcludedReason) > maxExcludedReasonLength {
-			http.Error(w, fmt.Sprintf("excluded_reason must be at most %d characters", maxExcludedReasonLength), http.StatusBadRequest)
-			return
-		}
-		if utf8.RuneCountInString(corrections.Name) > maxWorkoutNameLength {
-			http.Error(w, fmt.Sprintf("name must be at most %d characters", maxWorkoutNameLength), http.StatusBadRequest)
+		corrections, err = corrections.Normalized()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 

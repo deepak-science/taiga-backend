@@ -50,6 +50,15 @@ func (m *storeModel) importData(ctx context.Context, d *backup.Data, fileRepo fi
 		return nil, err
 	}
 	userID := token.ID
+	// Checked as the endpoint checks them, before anything is written, so a hand-edited archive is refused whole rather than failing partway at the database.
+	corrections := make([]backup.Correction, len(d.Corrections))
+	for i, c := range d.Corrections {
+		n, err := Corrections{Sport: c.Sport, ExcludedReason: c.ExcludedReason, Name: c.Name}.Normalized()
+		if err != nil {
+			return nil, fmt.Errorf("%w: the correction to the workout from %s: %w", backup.ErrInvalid, c.File, err)
+		}
+		corrections[i] = backup.Correction{File: c.File, Sport: n.Sport, ExcludedReason: n.ExcludedReason, Name: n.Name}
+	}
 	report := &ImportReport{Files: len(d.Files), Unreadable: map[string]string{}}
 	before, err := q.ListWorkoutsByUser(ctx, userID)
 	if err != nil {
@@ -138,7 +147,7 @@ func (m *storeModel) importData(ctx context.Context, d *backup.Data, fileRepo fi
 		before = append(before, added)
 		report.Workouts++
 	}
-	for _, c := range d.Corrections {
+	for _, c := range corrections {
 		id, ok := workoutIDs[c.File]
 		if !ok {
 			continue

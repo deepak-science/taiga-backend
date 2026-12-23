@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -178,4 +179,39 @@ func TestAnImportHoldsUpOnlyItsOwnAccount(t *testing.T) {
 func hashOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestImportTurnsAwayACorrectionTheEndpointWould(t *testing.T) {
+	srv, m, toker := newAPI(t)
+	alice := newUserClient(t, srv, m, toker, "alice@example.com")
+	bob := newUserClient(t, srv, m, toker, "bob@example.com")
+	_, workoutID := alice.uploadWorkout(testsupport.EncodeFIT(t, routeDay, []testsupport.Split{{Meters: 2000, Seconds: 600}}))
+	status, body := alice.put(fmt.Sprintf("/workouts/%d/corrections", workoutID), `{"name": "Turkey trot"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	status, archive := alice.get("/export")
+	require.Equal(t, http.StatusOK, status, string(archive))
+
+	// The archive as a hand edit might leave it: a title over the endpoint's 100 characters.
+	files := map[string][]byte{}
+	a, err := backup.Read(bytes.NewReader(archive), func(hash string, content io.Reader) error {
+		b, err := io.ReadAll(content)
+		files[hash] = b
+		return err
+	})
+	require.NoError(t, err)
+	require.Len(t, a.Corrections, 1)
+	a.Corrections[0].Name = strings.Repeat("x", 101)
+	var buf bytes.Buffer
+	require.NoError(t, backup.Write(t.Context(), &buf, a, func(_ context.Context, hash string) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(files[hash])), nil
+	}))
+
+	status, body = bob.importArchive(buf.Bytes())
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
+	assert.Contains(t, string(body), "name must be at most 100 characters")
+	status, body = bob.get("/activity_files")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var imported []models.ActivityFile
+	require.NoError(t, json.Unmarshal(body, &imported))
+	assert.Empty(t, imported, "nothing was imported")
 }
