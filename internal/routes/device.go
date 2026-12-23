@@ -30,6 +30,7 @@ func mountDeviceApproval(router chi.Router, m models.Model) {
 	router.Post("/device/approve", decideDevice(m, true))
 	router.Post("/device/deny", decideDevice(m, false))
 	router.Get("/sessions", getSessions(m))
+	router.Post("/sessions", postSession(m))
 	router.Delete("/sessions/{sessionid}", deleteSession(m))
 }
 
@@ -160,7 +161,7 @@ func refreshToken(m models.Model, tok tokens.Toker) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email})
+		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email, ReadOnly: user.ReadOnly})
 		if err != nil {
 			serverError(w, err)
 			return
@@ -253,6 +254,41 @@ func getSessions(m models.Model) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, sessions)
+	}
+}
+
+type postSessionRequest struct {
+	Name     string `json:"name"`
+	ReadOnly bool   `json:"read_only"`
+}
+
+// postSession makes a token on the account page: a session with no device flow, for a cron job on a box with no one to approve a code.
+// Its refresh token is in the answer and nowhere else.
+func postSession(m models.Model) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userToken, err := tokens.UserTokenFromContext(r.Context())
+		if err != nil {
+			unauthorizedHandler(w, r)
+			return
+		}
+		var req postSessionRequest
+		if !decodeSmall(w, r, &req) {
+			return
+		}
+		made, err := m.CreateCLIToken(r.Context(), req.Name, req.ReadOnly, time.Now(), userToken)
+		if errors.Is(err, models.ErrTokenName) {
+			badRequestError(w, err)
+			return
+		}
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		log.Printf("User %d made CLI session %d on the account page (read-only: %t)", userToken.ID, made.ID, made.ReadOnly)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, made)
 	}
 }
 

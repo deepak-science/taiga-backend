@@ -59,11 +59,31 @@ The shape is OAuth's device authorization grant (RFC 8628) with taiga as the aut
 
    `200` with `{"token": "…", "expires_in": 7200}`, or `400` `invalid_grant` once the session is revoked or has lapsed, which means signing in again. The refresh token stays the same for the life of the session.
 
+## A token from the account page
+
+A cron job on a box with no one to approve a code gets its session from the account page instead:
+
+```sh
+curl -X POST https://taiga.example.com/api/auth/sessions -H "Authorization: Bearer $TOKEN" \
+  -d '{"name":"nightly export","read_only":true}'
+```
+
+`201` with the session as `GET /auth/sessions` lists it, plus `refresh_token`:
+
+```json
+{ "id": 4, "name": "nightly export", "created_at": "…", "last_used_at": "…", "expires_at": "…", "read_only": true, "refresh_token": "…" }
+```
+
+- `name` is required, at most 64 characters after trimming; `400` otherwise.
+- The refresh token is in this answer and nowhere else: it's stored as a SHA-256 hash like any session's. Put it on the box, and have the job buy its access token with `POST /auth/tokens/refresh` as in step 5.
+- It lasts as any session does, 90 days unused, so a job that runs more often than that keeps it for good. Revoke it with `DELETE /auth/sessions/{id}`.
+- `read_only` defaults to `false`: the token can do whatever the user can, uploads included. With `true`, the access tokens it buys carry a `read_only` claim, and the API answers `403` to anything they send but `GET`, `HEAD` and `OPTIONS`, so the job can read and export but not upload, delete, or make itself a token that can.
+
 ## Sessions
 
-Each approved sign-in is a session, named after the client.
+Each approved sign-in is a session, named after the client; a token from the account page is one too, named as asked.
 
-- `GET /auth/sessions` lists the user's: `{id, name, created_at, last_used_at, expires_at}`.
+- `GET /auth/sessions` lists the user's: `{id, name, created_at, last_used_at, expires_at, read_only}`.
 - `DELETE /auth/sessions/{id}` revokes one. Its CLI keeps working until the token it holds runs out, at most two hours, and can't get another.
 - `POST /auth/tokens/revoke` with `{"refresh_token": "…"}` is the CLI signing itself out; `204` whether or not the token was still good.
 - A session lapses after 90 days without a refresh; each refresh starts the 90 days again.

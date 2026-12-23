@@ -243,3 +243,30 @@ func TestRequestLogsLeaveOutTheEmailAndClaims(t *testing.T) {
 		assert.NotContains(t, out, secret)
 	}
 }
+
+func TestReadOnlyTokenOnlyReads(t *testing.T) {
+	toker := newToker(t, "test", testKey)
+	readOnly, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com", ReadOnly: true})
+	require.NoError(t, err)
+	decoded, err := toker.DecodeTokenString(readOnly)
+	require.NoError(t, err)
+	assert.True(t, decoded.ReadOnly)
+	plain, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	require.NoError(t, err)
+
+	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		for token, want := range map[string]int{plain: http.StatusNoContent, readOnly: http.StatusForbidden} {
+			if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
+				want = http.StatusNoContent
+			}
+			req := httptest.NewRequest(method, "/workouts", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, want, w.Code, "%s, read-only %t", method, token == readOnly)
+		}
+	}
+}

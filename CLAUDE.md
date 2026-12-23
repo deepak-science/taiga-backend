@@ -342,7 +342,8 @@ sources:
 - `POST /auth/tokens/revoke` - `{"refresh_token": "..."}` ends that session; `204` either way
 - `GET /auth/device/{user_code}` (requires JWT token) - The sign-in waiting on that code, `{user_code, client_name, created_at, expires_at}`; `404` once decided or run out
 - `POST /auth/device/approve`, `POST /auth/device/deny` (requires JWT token) - `{"user_code": "WDJB-MJHT"}` signs the waiting CLI in as the user, or turns it away; `204`, `404` once decided or run out
-- `GET /auth/sessions` (requires JWT token) - The user's CLI sessions, most recently used first: `{id, name, created_at, last_used_at, expires_at}`
+- `GET /auth/sessions` (requires JWT token) - The user's CLI sessions, most recently used first: `{id, name, created_at, last_used_at, expires_at, read_only}`
+- `POST /auth/sessions` (requires JWT token) - Make a token on the account page, for a cron job with no one to approve a code: `{"name": "nightly export", "read_only": false}` gives `201` with the session and its `refresh_token`, shown only this once; `400` without a name (trimmed, at most 64 characters). A `read_only` session's access tokens carry a `read_only` claim, and `tokens.Authenticator` answers `403` to anything they send but `GET`, `HEAD` and `OPTIONS`
 - `DELETE /auth/sessions/{id}` (requires JWT token) - Revoke one; `204`
 
 ### Activity Files API (requires JWT token)

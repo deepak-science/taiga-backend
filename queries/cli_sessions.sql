@@ -83,10 +83,11 @@ INSERT INTO
     token_hash,
     created_at,
     last_used_at,
-    expires_at
+    expires_at,
+    read_only
   )
 VALUES
-  ($1, $2, $3, $4, $4, $5)
+  ($1, $2, $3, $4, $4, $5, $6)
 RETURNING
   *;
 

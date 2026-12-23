@@ -58,7 +58,9 @@ type Model interface {
 	// ExchangeDeviceCode returns ErrAuthorizationPending, ErrSlowDown, ErrExpiredToken, ErrAccessDenied or ErrInvalidGrant until there's a grant.
 	ExchangeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*CLIGrant, error)
 	// A CLI session's refresh token buys new access tokens until it's revoked or lapses unused; ErrInvalidGrant after that.
-	RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*UserNoPassword, error)
+	RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*RefreshedSession, error)
+	// CreateCLIToken makes a named session straight from the account page, for a cron job with no one to approve a code; ErrTokenName for a bad name.
+	CreateCLIToken(ctx context.Context, name string, readOnly bool, now time.Time, userToken *tokens.UserToken) (*CLIToken, error)
 	RevokeCLISessionByToken(ctx context.Context, refreshToken string) error
 	CLISessions(ctx context.Context, userToken *tokens.UserToken) ([]*CLISession, error)
 	RevokeCLISession(ctx context.Context, id int32, userToken *tokens.UserToken) error
