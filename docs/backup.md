@@ -83,7 +83,7 @@ A user's export, in this order:
 | `manifest.json` | `format` (`taiga-backup`), `kind`, `version`, `processor_version`, `created_at`, `fetched`, and `owner` (`email`, `display_name`), which is for whoever reads the archive and is never used to sign in |
 | `files.json` | Every uploaded file: `sha256`, `timestamp`, `created_at`, and `workout`, which says whether a workout was made from it (false for a file that failed to parse, or whose workout the user deleted). In the order their workouts were made, then the rest in upload order: a restore makes them in that order, so duplicate detection keeps the same recording between equal sources |
 | `workouts.json` | Hand-entered workouts in full, since they have no file |
-| `corrections.json` | The user's `sport` and `excluded_reason` per file-backed workout |
+| `corrections.json` | The user's `sport`, `excluded_reason` and `name` (from version 3, left out when not renamed) per file-backed workout |
 | `stretches.json` | Name, sport, length, points, and `source_file`, the workout it was cut from |
 | `routes.json` | Each route as detection last left it: `key`, `name`, `representative` and its runs (`workouts`). The runs are kept so that a restore's detection keeps the names, which go to the old route each new group overlaps most |
 | `route_overrides.json` | The user's placements: `file`, `route` (a route's `key`, or null for kept off every route), `with_group` |

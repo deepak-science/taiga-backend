@@ -284,6 +284,7 @@ A list of timestamps is hard to scan. Each workout gets a human name from where 
   - The zone is the chosen town's, or the nearest one's within 300km when no town is in reach, so it can be wrong right at a zone boundary.
 - [x] **Computed at processing**, so it's the same in `taco` and the browser, and a change to the rule is an `extractorVersion` bump that reprocessing rolls out. It's named after corrections are applied: a run corrected to a walk is called one.
 - [x] Frontend (taiga-frontend#29): the name is the link in the workout list, best efforts and compare, with the start kept as its own column (folded under the name on a phone); it heads the workout page with the start beneath, and the start on the workout's own clock beside it when that isn't the viewer's. The start names its day of the week in the list and on the workout page. On route and stretch pages, where every run has much the same name, the date stays the link and the name is its tooltip.
+- [x] **Renaming a workout** (review of taiga-backend#108): a user-set title kept as an M10 correction (`name_override`, `"name"` in `PUT /workouts/{id}/corrections`), so it wins over the derived name and survives every reprocess, and clearing it gives the derived one back. It's the answer wherever the rule calls a workout the wrong thing, rather than more cases in the rule: a corrected sport keeps the file's sub-sport, so an `indoor_walking` file corrected to a run is still "Indoor walk". It goes in exports from archive version 3. The frontend and `taco` halves are to follow.
 
 ## M13 — Stretches: comparing a piece of a route
 
@@ -550,7 +551,7 @@ The files are the source of truth, and the rest of a workout (summary, segments,
 
 - **Files:** each one's stored bytes, its timestamp, and its SHA-256.
 - **Hand-entered workouts,** in full, since they have no file.
-- **Corrections:** `sport_override` and `user_excluded_reason`.
+- **Corrections:** `sport_override`, `user_excluded_reason` and (from version 3) `name_override`.
 - **Stretches:** name, sport and points. The workout it was cut from is referred to by file hash, since ids change on import.
 - **Routes:** names, and the user's placements (`route_overrides`), saved as groups of workouts by file hash rather than route ids.
 - **What sources have already dealt with** (`source_activities`, `source_match_attempts`). Without it, a restored account re-imports runs the user deleted and spends COROS's 45 files a day doing so.
