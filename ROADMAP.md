@@ -10,7 +10,7 @@ Multiple accounts exist only so more than one person can use the same deployment
 This file holds only what's left. What's been built, with the design notes and the looks at the data behind it, is in [docs/roadmap-archive.md](docs/roadmap-archive.md).
 Milestones keep their numbers in both files, so "M13" means the same milestone in either.
 
-**Done in full:** M1 (OIDC sign-in), M3 (deploy), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
+**Done in full:** M1 (OIDC sign-in), M3 (deploy), M4 (cleanup), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
 
 ---
 
@@ -18,10 +18,6 @@ Milestones keep their numbers in both files, so "M13" means the same milestone i
 
 - [ ] `taco`: say "already uploaded" on a `200` re-upload, and list and retry the files that failed to parse.
 - [ ] Not handled in the frontend: **stale refreshes** of the list of files with no workout and of the workout list. A refresh that answers after a newer one (an upload batch ending while a retry's refresh is still waiting on the server) puts its older answer over the newer one, until the next refresh or reload. Reads or deletes made on the page can't come back that way (they're filtered out); only an otherwise stale list can. A sequence number per refresh, with all but the latest dropped, would close it. Left on Copilot's review as not worth more passes for now.
-
-## M4 — Cleanup
-
-- [ ] Tokens are still issued as `trygo-<environment>` (`internal/tokens`). Renaming that turns away every token already out, so each browser signs in once more and each `taco` session refreshes; do it with a deploy where that is fine.
 
 ## M6 — Visualisations
 
