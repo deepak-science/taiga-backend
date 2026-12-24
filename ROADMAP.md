@@ -147,7 +147,6 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 
 A dependency bump can break things nothing tests for (sql-formatter changing migration layout, a FIT library reading a field differently, a driver change), and migrations run by themselves on boot (`db.auto_migrate_up`). So a deploy should be undoable from its own backup:
 
-- [ ] **A backup before every deploy:** the homelab runs `cmd/backup` as a pre-deploy Job (or an init container ahead of the server), so the archive is of the version before the new image migrates anything. Then rolling back means the old image plus that archive, even if the migration's `down` loses data.
 - [ ] **Rehearse risky ones:** for a bump that touches parsing, the database driver or migrations, restore the latest backup into the dev stack, run the new image against it, reprocess, and diff what the old and new images derive from the same files (workouts, totals, best efforts, routes). Then "reprocessing changed every workout's distance" shows up on the dev stack, not as a surprise on the real one.
 - [ ] Keep bumps small enough to tell what broke: Go modules, the flake and the formatter in separate commits, so a bisect lands on one of them.
 
