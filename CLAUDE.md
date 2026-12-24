@@ -129,6 +129,7 @@ Every commit subject is a [conventional commit](https://www.conventionalcommits.
 hanko reads them for the bump (`feat` → minor, `!`/`BREAKING CHANGE` → major, else patch) and git-cliff (`cliff.toml`) groups them into `CHANGELOG.md`; commits from before the switch land under "Other".
 Merge commits are exempt.
 `scripts/check-commits.sh` checks them: the `commits` workflow runs it on every PR's commits and title (a squash merge takes the title), and `just install-hooks` makes it the local `commit-msg` hook. `--self-test`, which the workflow runs first, checks its own patterns and that a range git can't resolve fails.
+Commits and PR descriptions carry no AI attribution lines: no Claude or Anthropic `Co-Authored-By` or `Claude-Session:` trailers, no "Generated with Claude Code" footer, no claude.ai/code session links. Nothing checks this automatically; it's on the author.
 
 ### Releasing (hanko)
 The project uses [hanko](https://github.com/dmallubhotla/hanko) `seal` to bump
@@ -490,7 +491,6 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 - There's no Nix binary cache step: uploading every build cost about 3½ minutes a run, more than it saved. Only `.#go-cache` is kept, through `actions/cache` (`nix copy` to and from a `file://` store), and saved only when the restore missed.
 - `ci.yml` skips pushes that only touch Markdown, `docs/` or `LICENSE*` (tag pushes always run); `[skip ci]` in the head commit skips any push. `gh workflow run ci --ref <branch>` runs it by hand (an empty commit doesn't: it touches no paths, so the docs-only skip drops it).
 - `commits.yml` checks PR commit subjects and titles are conventional commits.
-- `attribution.yml` refuses AI attribution lines (a Claude or Anthropic `Co-Authored-By`, `Claude-Session:`, "Generated with Claude Code", claude.ai/code links) in a PR's commits and description, via `scripts/check-attribution.sh` (`commits <range>`, `body`, `self-test`); it needs no Nix.
 - `seal.yml` is a manually-triggered hanko release workflow.
 
 ### Docker Deployment
