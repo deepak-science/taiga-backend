@@ -93,3 +93,10 @@ Each approved sign-in is a session, named after the client; a token from the acc
 - The device code and the refresh token are stored only as SHA-256 hashes; the CLI holds the only copies. The user code is stored as it is: it's short-lived and worth nothing without a signed-in user to approve it.
 - A sign-in nobody approves is deleted when it runs out. About a hundred may be waiting at once (`429` past that), since asking for one takes no credentials; requests arriving together can run a few over.
 - Approving a code signs that CLI in as you. Only approve a sign-in you started, on a terminal showing the same code: the link someone sends you is theirs, not yours.
+
+## Deploying the token rename
+
+Access tokens were issued as `trygo-<environment>` (issuer) and `trygo-<environment>-users` (audience) until M4 renamed them to `taiga-…`.
+The first deploy with the rename turns every access token already out away with a `401`, as it would an expired one: each browser signs in once more.
+Refresh tokens are random strings, not JWTs, so CLI sessions and account-page tokens survive it: a client that refreshes on a `401` carries on, and one that only refreshes near expiry fails its calls for at most the two hours its token had left.
+Nothing needs running: deploy, then sign in again.

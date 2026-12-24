@@ -24,9 +24,60 @@ import (
 
 // What a toker in the "test" environment issues and expects.
 const (
-	testIssuer   = "trygo-test"
-	testAudience = "trygo-test-users"
+	testIssuer   = "taiga-test"
+	testAudience = "taiga-test-users"
 )
+
+func TestIssuerAndAudience(t *testing.T) {
+	assert.Equal(t, testIssuer, tokens.Issuer("test"))
+	assert.Equal(t, testAudience, tokens.Audience("test"))
+	assert.Equal(t, "taiga-app", tokens.Issuer(""))
+	assert.Equal(t, "taiga-users", tokens.Audience(""))
+}
+
+// Tokens from before M4's rename carry trygo-<environment>: each is turned away with a 401, never let through or a 500.
+func TestOldPrefixTokensAreTurnedAway(t *testing.T) {
+	toker := newToker(t, "test", testKey)
+	with := func(iss, aud string) string {
+		claims := goodClaims()
+		claims["iss"], claims["aud"] = iss, []string{aud}
+		return sign(t, jwt.SigningMethodPS256, testKey, claims)
+	}
+	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	call := func(token string) int {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	for name, token := range map[string]string{
+		"old issuer and audience": with("trygo-test", "trygo-test-users"),
+		"old issuer":              with("trygo-test", testAudience),
+		"old audience":            with(testIssuer, "trygo-test-users"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := toker.DecodeTokenString(token)
+			require.ErrorIs(t, err, jwt.ErrTokenInvalidClaims)
+			assert.Equal(t, http.StatusUnauthorized, call(token))
+		})
+	}
+
+	t.Run("new prefix", func(t *testing.T) {
+		assert.Equal(t, http.StatusNoContent, call(with("taiga-test", "taiga-test-users")))
+		issued, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+		require.NoError(t, err)
+		claims := jwt.MapClaims{}
+		_, _, err = jwt.NewParser().ParseUnverified(issued, claims)
+		require.NoError(t, err)
+		assert.Equal(t, "taiga-test", claims["iss"])
+		assert.Equal(t, []any{"taiga-test-users"}, claims["aud"])
+		assert.Equal(t, http.StatusNoContent, call(issued))
+	})
+}
 
 // One keypair for the package: generating RSA keys is the slow part.
 var testKey = func() *rsa.PrivateKey {

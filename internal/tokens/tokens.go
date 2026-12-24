@@ -33,17 +33,26 @@ type rsaToker struct {
 	audience   string
 }
 
+// Issuer is the issuer a toker in that environment signs with and expects.
+// It was trygo-<environment> until M4's rename, so a token from before it fails the check and gets a 401.
+func Issuer(environment string) string {
+	if environment == "" {
+		return "taiga-app"
+	}
+	return "taiga-" + environment
+}
+
+// Audience is the audience a toker in that environment signs with and expects.
+func Audience(environment string) string {
+	if environment == "" {
+		return "taiga-users"
+	}
+	return "taiga-" + environment + "-users"
+}
+
 // returns a new toker for the given secret key
 func New(cfg config.Config) (Toker, error) {
-	// TODO: Add issuer and audience to config
-	// For now using app name as default values
-	issuer := "trygo-app"
-	audience := "trygo-users"
-
-	if cfg.App.Environment != "" {
-		issuer = "trygo-" + cfg.App.Environment
-		audience = "trygo-" + cfg.App.Environment + "-users"
-	}
+	issuer, audience := Issuer(cfg.App.Environment), Audience(cfg.App.Environment)
 
 	rawPrivateKey, err := os.ReadFile(cfg.Tokens.PrivateKeyPath)
 	if err != nil {
