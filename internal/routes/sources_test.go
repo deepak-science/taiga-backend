@@ -944,3 +944,41 @@ func TestTwoReplacingARegistrationKeepTheFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "first", second.Registration, "a sign-in started with the first still finds it at its callback")
 }
+
+func TestASyncFailsNamingAToolCOROSDropped(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.fake.Add(a.run(1, 2*time.Hour))
+	a.fake.RemoveTool("queryActivityFitFileDownloadUrls")
+	a.connect(alice)
+	a.sync()
+	conn := a.sources(alice).Connections[0]
+	assert.Contains(t, conn.LastError, "queryActivityFitFileDownloadUrls")
+	assert.False(t, conn.NeedsReconnect, "connecting again can't bring a tool back")
+	assert.Empty(t, a.workouts(alice))
+	assert.Zero(t, a.fake.ListCalls, "nothing is called once a tool is known to be gone")
+
+	a.fake.SetToolSchema("queryActivityFitFileDownloadUrls", nil)
+	a.now = a.now.Add(time.Minute)
+	a.sync()
+	conn = a.sources(alice).Connections[0]
+	assert.Empty(t, conn.LastError)
+	assert.Len(t, a.workouts(alice), 1)
+}
+
+func TestASyncWithoutTheDetailToolStillImports(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.fake.Add(a.run(1, 2*time.Hour))
+	a.fake.RemoveTool("queryActivitySummary")
+	a.connect(alice)
+	a.sync()
+	conn := a.sources(alice).Connections[0]
+	assert.Len(t, a.workouts(alice), 1, "losing the figures tool costs only the figures")
+	assert.Contains(t, conn.LastError, "queryActivitySummary")
+	assert.False(t, conn.NeedsReconnect)
+	assert.Zero(t, a.fake.DetailCalls)
+	status, body := alice.get("/jobs?state=dead")
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, "[]", string(body))
+}

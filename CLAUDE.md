@@ -61,6 +61,7 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
 
 - **internal/coros**: COROS as a source of activities, through its MCP server (`docs/sources.md`)
   - OAuth from the server's own metadata (discovery, client registration, authorization code with PKCE, refresh), then three read tools: one lists activities, one hands over their FIT files, one gives COROS's own figures for an activity (`detail.go`)
+  - `Open` checks `tools/list` for those three first: the list or file tool gone is `ErrToolMissing`, naming it; the detail tool gone only makes `Detail` return it; each sets `taiga_source_tool_available`, and a changed input schema hash is logged
   - The tools answer in prose, so `parseActivities` and `parseDetail` read them by pattern and fail (`ErrUnexpectedReply`) on anything that doesn't add up
 
 - **internal/sources**: Connecting a user's COROS account and syncing it

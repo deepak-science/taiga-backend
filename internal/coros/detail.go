@@ -216,6 +216,9 @@ func unit(value string, units map[string]float64) (*float64, error) {
 
 // Detail asks COROS for its own figures for the activity.
 func (s *Session) Detail(ctx context.Context, a Activity) (*Detail, error) {
+	if s.detailMissing != nil {
+		return nil, s.detailMissing
+	}
 	text, failed, err := s.call(ctx, toolDetail, map[string]any{"labelId": a.ID, "sportType": a.SportType})
 	if err != nil {
 		return nil, err

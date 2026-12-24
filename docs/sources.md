@@ -83,6 +83,8 @@ An activity recorded in parts has several files, and how many isn't known until 
 | COROS no longer honours the tokens (the user removed taiga there, or a refresh token was lost) | The connection is marked `needs_reconnect` and nothing more is asked until the user connects again, which carries on from where the syncs had got to. |
 | The user connects again (or disconnects) while a sync runs | The sync saves tokens and records faults only over the tokens it read, so it can't put the old grant's tokens, or its refusal, on the new connection. Once it finds them replaced it stops, and syncs once more with the new ones under the same deadline, since connecting again can't queue a sync while one is running. |
 | An activity is still being recorded | It waits for the next sync; later ones aren't held up. |
+| COROS no longer lists the list or file tool | The sync fails before calling any, as an outage does, and `last_error` names the tool that's gone (see "Watching the tools" below). |
+| COROS no longer lists the figures tool (`queryActivitySummary`) | The activities and files still come in; the figures aren't asked for, and `last_error` names the tool, as when they can't be fetched. |
 | COROS's list or file reply can't be read | The sync fails, as an outage does. |
 | COROS's own figures for an activity can't be read or fetched | The sync finishes and `last_error` says so; they're asked for again next time. |
 
@@ -124,6 +126,15 @@ taiga asks for that scope because there is no narrower one, and calls three tool
 - `queryActivitySummary`, for COROS's own figures on an activity.
 
 What reaches COROS is the account's own sign-in, the dates asked about, and the ids of activities fetched. Nothing from taiga's side: no workouts, no other users.
+
+### Watching the tools
+
+In December 2026 COROS dropped `getActivityDetail` for `queryActivitySummary`, and the only sign was an `Unknown tool` partway through each sync. So every sync now starts by reading the server's `tools/list` (`coros.Service.Open`):
+
+- **A tool gone** is a `coros.ErrToolMissing` naming it: "COROS's tools no longer include queryActivityFitFileDownloadUrls, which taiga calls to fetch FIT files". Without the list or file tool the sync fails before any tool is called, retries and dies like any other failure; it isn't `needs_reconnect`, since connecting again can't bring a tool back. Without the figures tool, the one COROS dropped in December, the sync goes on: `Session.Detail` returns the error without calling anything, and `last_error` carries it as it does any failure to fetch the figures.
+- **`taiga_source_tool_available{kind="coros", tool=…}`** is 1 or 0 for each of the three after every listing (`docs/metrics.md`); the other 31 tools are never labelled.
+- **An input schema changing** logs a line, `coros: the input schema of querySportRecords changed: hash …, was …`, the record of when COROS changed it. The hash is the first 12 hex digits of SHA-256 over the schema as JSON. It's kept in memory only, so the first sync after a start logs each tool's hash as a baseline (`… hashes to …`) and later ones log only a change.
+- **Same tool, new wording** isn't caught by any of these: that's a reply that doesn't parse (`ErrUnexpectedReply`), below.
 
 ## What COROS sends
 

@@ -59,6 +59,12 @@ var (
 		Help:      "Source token refreshes, by outcome (refreshed, failed).",
 	}, []string{"kind", "outcome"})
 
+	sourceTools = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Name:      "source_tool_available",
+		Help:      "Whether the source's last tools/list had each tool taiga calls (1) or not (0); only those tools are labelled.",
+	}, []string{"kind", "tool"})
+
 	outbound = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: namespace,
 		Name:      "outbound_request_duration_seconds",
@@ -81,7 +87,7 @@ func init() {
 	Registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, outbound, fileRepo,
+		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, sourceTools, outbound, fileRepo,
 		state,
 	)
 }
@@ -151,6 +157,15 @@ func Sync(kind, outcome string, took time.Duration, a SyncActivities) {
 // TokenRefresh records a source's tokens being refreshed, or failing to be; outcome is refreshed or failed.
 func TokenRefresh(kind, outcome string) {
 	tokenRefreshes.WithLabelValues(kind, outcome).Inc()
+}
+
+// SourceToolAvailable records whether the source's last tools/list had tool, one of the few taiga calls; never pass a name the source listed, since each label value is a series kept for good.
+func SourceToolAvailable(kind, tool string, available bool) {
+	v := 0.0
+	if available {
+		v = 1
+	}
+	sourceTools.WithLabelValues(kind, tool).Set(v)
 }
 
 // Transport times every call through base (http.DefaultTransport when nil) under destination, so a slow or failing provider shows apart from taiga's own faults.
