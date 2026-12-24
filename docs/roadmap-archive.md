@@ -585,6 +585,10 @@ The files are the source of truth, and the rest of a workout (summary, segments,
 - [x] **A round trip in the tests** (`cmd/restore`): a deployment with every kind of state above, backed up, restored into a fresh one, detected, backed up again, and compared. A new table that holds user state shows up as a difference once the test makes some.
 - [x] **A restore drill,** run for real on 2026-11-23: taiga-dev restored that day's backup (2 accounts, 821 files) in 72s, and once route detection had run, its row counts matched taiga's in every table checked. Each taiga-dev pod start repeats it (proxmox-homelab `docs/taiga.md`).
 
+### Before an upgrade
+
+- [x] **A backup before every deploy** (proxmox-homelab#296, 2026-12-23): the homelab backs up with the outgoing image before each deploy, so the archive is of the version before the new image migrates anything. Rolling back means the old image plus that archive, even if the migration's `down` loses data.
+
 ## Later
 
 - **Faster CI.** Backend runs took 12–14½ minutes (November 2026): the flake check, a second build of the binary, the image publish and a binary-cache upload of everything. Now a branch run takes about 2 minutes with the dependency cache restored (3¼ when the dependencies changed), plus a minute to publish on master.
