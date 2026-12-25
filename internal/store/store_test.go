@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -142,6 +143,57 @@ func TestConcurrentTransactionsWaitTheirTurn(t *testing.T) {
 		_, err := q.SelectEmailPasswordForAuth(ctx, fmt.Sprintf("user%d@example.com", i))
 		assert.NoError(t, err)
 	}
+}
+
+// quickToGiveUp is a migrated SQLite store whose busy_timeout is far shorter than a queue of slow transactions takes.
+func quickToGiveUp(t *testing.T) store.Store {
+	t.Helper()
+	if testsupport.OnPostgres() {
+		t.Skip("SQLite only: PostgreSQL has no database-wide write lock to queue for")
+	}
+	cfg := &config.Config{Db: testsupport.DBConfig(t)}
+	migrated, err := store.GetStore(cfg)
+	require.NoError(t, err)
+	require.NoError(t, migrated.Close())
+
+	cfg.Db.FilePath += "?_pragma=busy_timeout(100)&_txlock=immediate"
+	cfg.Db.AutoMigrateUp = false
+	s, err := store.GetStore(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestSlowTransactionsOutlastBusyTimeout(t *testing.T) {
+	ctx := context.Background()
+	s := quickToGiveUp(t)
+
+	const writers = 10
+	errs := make(chan error, writers)
+	for i := range writers {
+		go func() {
+			errs <- s.InTx(ctx, func(q db.Querier) error {
+				_, err := q.CreateUser(ctx, &db.CreateUserParams{Email: fmt.Sprintf("user%d@example.com", i), DisplayName: "u"})
+				time.Sleep(50 * time.Millisecond) // a slow disk's commit
+				return err
+			})
+		}()
+	}
+	for range writers {
+		assert.NoError(t, <-errs)
+	}
+}
+
+func TestWaitingForATransactionEndsWithItsContext(t *testing.T) {
+	s := quickToGiveUp(t)
+
+	require.NoError(t, s.InTx(context.Background(), func(db.Querier) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		err := s.InTx(ctx, func(db.Querier) error { return errors.New("ran beside another transaction") })
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		return nil
+	}))
 }
 
 func TestErrorStoreFailsEverything(t *testing.T) {
