@@ -10,14 +10,9 @@ Multiple accounts exist only so more than one person can use the same deployment
 This file holds only what's left. What's been built, with the design notes and the looks at the data behind it, is in [docs/roadmap-archive.md](docs/roadmap-archive.md).
 Milestones keep their numbers in both files, so "M13" means the same milestone in either.
 
-**Done in full:** M1 (OIDC sign-in), M3 (deploy), M4 (cleanup), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
+**Done in full:** M1 (OIDC sign-in), M2 (upload hygiene), M3 (deploy), M4 (cleanup), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
 
 ---
-
-## M2 — Upload hygiene
-
-- [ ] `taco`: say "already uploaded" on a `200` re-upload, and list and retry the files that failed to parse.
-- [ ] Not handled in the frontend: **stale refreshes** of the list of files with no workout and of the workout list. A refresh that answers after a newer one (an upload batch ending while a retry's refresh is still waiting on the server) puts its older answer over the newer one, until the next refresh or reload. Reads or deletes made on the page can't come back that way (they're filtered out); only an otherwise stale list can. A sequence number per refresh, with all but the latest dropped, would close it. Left on Copilot's review as not worth more passes for now.
 
 ## M6 — Visualisations
 
@@ -51,12 +46,7 @@ Average, max and min HR per workout are stored (M16).
 COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Google Fit TCX upload by hand.
 
 - [ ] COROS promises nothing about its replies, and reworded the FIT tools' five days before the first run against it (`docs/sources.md`, "How much of this will hold"). The terms are still unread.
-- [ ] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing`. Built in taiga (`docs/sources.md`, "Watching the tools"); the alert is left, and is a proxmox-homelab change, not this repo's.
-  - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`); a missing figures tool only costs the figures and goes in `last_error`, since that's all its other failures cost.
-  - [x] `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only).
-  - [ ] A homelab alert on it that fires within the hour (`min by (tool) (taiga_source_tool_available) == 0`, in `docs/metrics.md`), and on `absent(taiga_source_tool_available)` while sources are on, since the gauge only exists once a sync has run in the process: proxmox-homelab.
-  - [x] A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it (in memory, so each start logs a baseline).
-  - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
+- [ ] `TaigaSourceToolsUnknown` (proxmox-homelab#306) fires falsely if `TAIGA_SOURCES_COROS_ENABLED` is turned off while connections remain: `taiga_source_connections` counts them from the database either way, and with sources off no sync runs to set `taiga_source_tool_available`. Nothing exported says whether sources are on, so the rule can't tell; its description says to check the setting.
 - [ ] Pickleball arrives as FIT sport `racket`, so it is named "Madison evening racket"; `sportNouns` has no better word for it.
 - [ ] **History.** A new connection starts a week back, since older runs are already here from exports and each file asked for counts against the 50 a day. To backfill a fresh account: walk back in windows, and match on start time first so a run already held costs no request.
 - [ ] **Which sports.** Everything comes across, as an export does. A per-connection list of sport codes (100–103 running, 900 walking) would keep the rest out.
@@ -110,7 +100,6 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
-- [ ] **Showing it in the list**: an optional column in the workout list and in `taco workouts`, from the `weather` each workout carries in `GET /workouts` (the start-and-end mean of temperature, wind speed and wind direction as a vector; `wind_direction_deg` is null when the two winds cancel). The wind arrow on the map is built (archived).
 - [ ] **Using it**, which is the point:
   - Filter and group by conditions: best 5k above 25°C, this route on cold days.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.
@@ -133,7 +122,6 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 - [ ] **Replacing the deployment's registration with COROS.**
 - [x] **Why files failed to parse,** as counts by reason. By user is done; the reason is stored on the file (`parse_failure`) and counted on `GET /admin/deployment`.
 - [x] **A job can't take the server down:** a handler's panic is a failed attempt, and a job whose attempts keep killing the process goes dead at the attempt limit instead of being claimed forever (`docs/admin.md`, "Failed, panicked and dead jobs").
-- [ ] **`taco admin ...`** for the same calls, so the runbook's `kubectl exec` lines go away.
 
 ## M19 — Export, import and backups
 

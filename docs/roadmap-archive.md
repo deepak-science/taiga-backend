@@ -75,6 +75,8 @@ Open work is in [ROADMAP.md](../ROADMAP.md); milestones keep their numbers in bo
 - [x] Deduplicate uploads: the same file (same content hash, already computed) for the same user returns the existing workout instead of creating a second one.
 - [x] Backfill segments for workouts created before `workout_segments` existed. (First as `POST /segments/recompute`; M5 replaced it with reprocessing, which backfills on its own.)
 - [x] Frontend (taiga-frontend#43): a re-upload whose workout is already there says "already uploaded", and an unreadable file says why (the 422's reason). Under the upload form, folded away, are the files with no workout, each with "Try again" (and "Try them all again", the backfill), "Download" and "Delete". The reason a file failed isn't stored, so reading it again is how to see it.
+- [x] `taco` (taiga-cliclient#58): a `200` re-upload says "already uploaded", and `taco unparsed` and `taco retry` list and retry the files that failed to parse.
+- [x] **Stale refreshes** of the workout list and of the files with no workout (taiga-frontend#72): a refresh that answered after a newer one put its older list over the newer one. Each refresh now goes through `latestOnly`, which numbers the calls and applies only the latest.
 
 ## M3 — Deploy
 
@@ -225,6 +227,12 @@ What this makes of the plan:
   - [x] **Cross-source duplicates:** the `detect_routes` job first marks workouts from different sources that share at least half the shorter one's span. The richer source wins (watch FIT, then Endomondo, then Google Fit); the other copy stays listed with `duplicate_of` and an `excluded_reason` naming the winner, so deleting the winner brings it back.
     - Neither "same sport" nor "starts minutes apart" survived the data. Google Fit's detected sport often disagrees (`Walking,Running` against an Endomondo run, `Walking` against a treadmill session), and its start can be 20–30 minutes off on a real copy. On the 466 Google Fit sessions overlapping a stored workout, 367 share over 90% of the shorter span; under 50% are nearly all step-detected walks either side of a run.
     - Against the 815 stored workouts plus the whole export, it marks none of the stored ones and 428 not-yet-uploaded Google Fit sessions, 122 of which would otherwise count. The rest of the export isn't worth uploading: what isn't a copy is mostly step-detected walks, and the first pass took the tracked runs.
+- [x] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing` (`docs/sources.md`, "Watching the tools").
+  - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`); a missing figures tool only costs the figures and goes in `last_error`, since that's all its other failures cost.
+  - [x] `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only).
+  - [x] A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it (in memory, so each start logs a baseline).
+  - [x] Homelab alerts (proxmox-homelab#306): `TaigaSourceToolMissing` on `min by (kind, tool) (taiga_source_tool_available) == 0` for 5 minutes, and `TaigaSourceToolsUnknown` on the gauge being absent for 2 hours while a connection is `ok` or `failing`, since the gauge only exists once a sync has run in the process.
+  - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
 
 ## M9 — Routes
 
@@ -444,6 +452,7 @@ The backend half is built (`docs/weather.md`): the lookups, the rows and `GET /w
   - [x] First pass (taiga-frontend#28): a Weather row in the workout page's summary, the start and end conditions written out as one line of text.
   - [x] **Fields and values, not a sentence** (feedback 2026-11-21; taiga-frontend#42, in the card under the dashboard beside what the file states, with start and end side by side where they differ by more than 1.5°C, 5 points or 2 mph). The line read as prose and had to be parsed by eye, so the reading is labelled figures now, the way the rest of the summary is laid out: temperature, dew point, humidity, wind (speed and direction), cloud cover and precipitation each under its own heading, start and end side by side where they differ, and the source named.
   - [x] **A wind arrow on the map** (taiga-frontend#70), since direction only means something against the route. As planned: the mean speed and the mean direction as a vector, with how steady the wind was (the vector mean speed over the plain mean speed, 1 for a wind that held and near 0 for one that swung round) shown by how wide it fans, so a wind that turned from north to south doesn't read as calm or as one direction.
+- [x] **Showing it in the list**: an optional Weather column in the workout list, off by default (taiga-frontend#71), and `taco workouts --weather` (taiga-cliclient#71), from the `weather` summary each workout carries in `GET /workouts`.
 ### First look (2026-11-20)
 
 Is a model close enough to what it was like on the ground? Open-Meteo's archive against two stations (through Meteostat's hourly files, its forecast-filled values dropped) at the start hours of the 627 workouts in the one 0.1° cell most of them start in, 2016 to 2026. Throwaway code, not in the repo.
@@ -542,6 +551,7 @@ One COROS PACE 4 run's FIT file, and one call each to COROS's activity detail, f
 
 - [x] **Frontend `#/admin`** (taiga-frontend#35), shown only to admins: accounts, jobs, sources and the deployment page above. This is the "Admin panel" that M5's client-side item waited on.
 - [x] The figures on these pages and the ones M17 exports should come from the same queries, so Grafana and the admin page never disagree.
+- [x] **`taco admin ...`** (taiga-cliclient#66) for the same calls, so the runbook's `kubectl exec` lines go away; granting the role stays inside the deployment.
 
 ## M19 — Export, import and backups
 
