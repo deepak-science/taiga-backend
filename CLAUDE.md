@@ -33,6 +33,10 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
   - CORS support for development
   - Connection pooling and timeouts
 
+- **internal/clientip**: The address a request came from (`docs/public-exposure-design.md`)
+  - The peer's, unless `app.trusted_proxies` lists it; then the rightmost `X-Forwarded-For` entry it doesn't list (the peer again if every hop is trusted or an entry won't parse). `X-Real-IP` is never read
+  - `Resolver.Middleware` runs first in the server and puts it in the context; `clientip.FromRequest` is what the request log's `client_ip=` and later rate limits and the audit trail read
+
 - **internal/store**: Database abstraction layer
   - PostgreSQL and SQLite implementations
   - Error handling and connection management
@@ -273,6 +277,7 @@ app:
   environment: "development"
   metrics_port: ""                 # serves GET /metrics on this port when set; never through the API port (docs/metrics.md)
   max_upload_bytes: 33554432       # the largest POST /activity_files body, form included; 32MiB, as the frontend's nginx allows; 1 to 64MiB, the import's per-file limit (env TAIGA_APP_MAX_UPLOAD_BYTES)
+  trusted_proxies: []              # CIDRs (or addresses) of the proxies whose X-Forwarded-For is believed; the client IP is the rightmost entry not in them, else the peer. Empty trusts none (env TAIGA_APP_TRUSTED_PROXIES, comma-separated; docs/public-exposure-design.md)
 
 auth:
   registration: "open"             # "open" or "closed"; defaults to open only in development

@@ -161,6 +161,8 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 ### Phase 1 — before a public name
 
 - [ ] 6. **The client's real IP** (backend + homelab, M; before 7, 10). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
+  - [x] Backend: `app.trusted_proxies` and `internal/clientip`, the request log's `client_ip=`; `clientip.FromRequest` for 7 and 10.
+  - [ ] Homelab (proxmox-homelab): Traefik's entrypoint trust (none on `public`, cloudflared's only on `web`) and `TAIGA_APP_TRUSTED_PROXIES` set to the pod network.
 - [ ] 7. **Rate limits on sign-in** (backend, M; after 6). Token buckets on `POST /auth/tokens` (per IP and per email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login, answering 429 with `Retry-After`.
 - [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
 - [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.

@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
+
+	"gitea.deepak.science/deepak/taiga/internal/clientip"
 )
 
 // DefaultMaxUploadBytes is app.max_upload_bytes unless set.
@@ -24,6 +26,8 @@ type AppConfig struct {
 	MetricsPort string `mapstructure:"metrics_port"`
 	// The largest POST /activity_files body accepted, form included; the frontend's nginx allows the same 32MiB.
 	MaxUploadBytes int64 `mapstructure:"max_upload_bytes"`
+	// The proxies (CIDRs, or bare addresses) whose X-Forwarded-For is believed, for the client IP (internal/clientip); empty trusts none. From env, comma-separated.
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
 }
 
 type TokensConfig struct {
@@ -172,6 +176,10 @@ func Load(filename string) (*Config, error) {
 
 	if n := config.App.MaxUploadBytes; n <= 0 || n > MaxImportFileBytes {
 		return nil, fmt.Errorf("app.max_upload_bytes must be between 1 and %d, the import's per-file limit; got %d", MaxImportFileBytes, n)
+	}
+
+	if _, err := clientip.New(config.App.TrustedProxies); err != nil {
+		return nil, err
 	}
 
 	return &config, nil
