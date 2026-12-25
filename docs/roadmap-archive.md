@@ -227,12 +227,6 @@ What this makes of the plan:
   - [x] **Cross-source duplicates:** the `detect_routes` job first marks workouts from different sources that share at least half the shorter one's span. The richer source wins (watch FIT, then Endomondo, then Google Fit); the other copy stays listed with `duplicate_of` and an `excluded_reason` naming the winner, so deleting the winner brings it back.
     - Neither "same sport" nor "starts minutes apart" survived the data. Google Fit's detected sport often disagrees (`Walking,Running` against an Endomondo run, `Walking` against a treadmill session), and its start can be 20–30 minutes off on a real copy. On the 466 Google Fit sessions overlapping a stored workout, 367 share over 90% of the shorter span; under 50% are nearly all step-detected walks either side of a run.
     - Against the 815 stored workouts plus the whole export, it marks none of the stored ones and 428 not-yet-uploaded Google Fit sessions, 122 of which would otherwise count. The rest of the export isn't worth uploading: what isn't a copy is mostly step-detected walks, and the first pass took the tracked runs.
-- [x] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing` (`docs/sources.md`, "Watching the tools").
-  - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`); a missing figures tool only costs the figures and goes in `last_error`, since that's all its other failures cost.
-  - [x] `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only).
-  - [x] A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it (in memory, so each start logs a baseline).
-  - [x] Homelab alerts (proxmox-homelab#306): `TaigaSourceToolMissing` on `min by (kind, tool) (taiga_source_tool_available) == 0` for 5 minutes, and `TaigaSourceToolsUnknown` on the gauge being absent for 2 hours while a connection is `ok` or `failing`, since the gauge only exists once a sync has run in the process.
-  - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
 
 ## M9 — Routes
 
