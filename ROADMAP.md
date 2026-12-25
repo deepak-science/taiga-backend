@@ -146,6 +146,44 @@ A dependency bump can break things nothing tests for (sql-formatter changing mig
 - [ ] **Rehearse risky ones:** for a bump that touches parsing, the database driver or migrations, restore the latest backup into the dev stack, run the new image against it, reprocess, and diff what the old and new images derive from the same files (workouts, totals, best efforts, routes). Then "reprocessing changed every workout's distance" shows up on the dev stack, not as a surprise on the real one.
 - [ ] Keep bumps small enough to tell what broke: Go modules, the flake and the formatter in separate commits, so a bisect lands on one of them.
 
+## M20 — Public exposure
+
+The design is docs/public-exposure-design.md. Phases 0–2 come before any public name; phase 3 can follow.
+
+### Phase 0 — whatever is decided
+
+- [x] 1. **Stop poison jobs crash-looping the server** (backend, S–M). The paths are `process_workout`, `sync_source` and `detect_routes`. Done under M18 (`docs/admin.md`, "Failed, panicked and dead jobs"): the worker recovers a panic into a failed attempt (`runRecovering`), and `ClaimJob` marks a lapsed lease on its last attempt dead (`KillExhaustedLeases`).
+- [ ] 2. **Cap uploads in the backend** (backend, S). `POST /activity_files` is capped in the backend already (`MaxBytesReader` at `app.max_upload_bytes`, 32MiB by default, answering 413; e4924c2), so the limit depends on neither nginx nor Cloudflare's 100MB edge cap. Left: an `io.LimitReader` in `ReadActivityFile` (`internal/workouts/read.go` still reads with a bare `io.ReadAll`), as defence in depth.
+- [ ] 3. **Quieter logs** (backend, S). 9898c0d did most of it: `internal/tokens` logs only the user id, at debug, and the `/admin` gate logs no email and only the query's parameter names (`auditTarget`). Left: log the route pattern without the query instead of chi's `middleware.Logger` (`internal/server/server.go`), and `GET /health` says "unhealthy" without the error's text (`internal/routes/health.go`).
+- [ ] 4. **Dependabot triage** (backend, S). Close #4, #6 and #25 (superseded); review the rest; add `govulncheck` to `nix flake check`.
+- [ ] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404.
+
+### Phase 1 — before a public name
+
+- [ ] 6. **The client's real IP** (backend + homelab, M; before 7, 10). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
+- [ ] 7. **Rate limits on sign-in** (backend, M; after 6). Token buckets on `POST /auth/tokens` (per IP and per email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login, answering 429 with `Retry-After`.
+- [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
+- [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.
+- [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
+- [ ] 11. **Security headers** (frontend, S–M). CSP, HSTS, nosniff, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `server_tokens off` in nginx; `Cache-Control: no-store` on `/api/`. Checked in a browser with the map and graphs.
+- [x] 12. **A backup before every deploy** (homelab, M). Done: proxmox-homelab#296 (2026-12-23), ticked out of M19 into `docs/roadmap-archive.md` (68ea06e).
+
+### Phase 2 — the cutover
+
+- [ ] 13. **The public route** (homelab, M; after 1–12). A public IngressRoute on `web` behind the Cloudflare Tunnel (path B) excluding `/api/admin` and `/api/import` (Cloudflare's free plan caps bodies at 100MB; import stays on the internal name), with Traefik `rateLimit`, `inFlightReq` and body-size middlewares; the DNS record; the authentik client's redirect URI and `TAIGA_AUTH_PUBLIC_BASE_URL` moved to the new name.
+- [ ] 14. **Alerts for a public service** (homelab, S–M; with 13). 5xx rate, failed sign-in bursts, edge 429s, restarts and OOMKills, and the blackbox probe that the internal names and `/api/admin` stay unreachable from outside.
+- [ ] 15. **`taco` on the public name** (taco, S; after 7, 13). `taco init <public name>`; honour `Retry-After` on a 429; say so when the server signed it out (item 8).
+- [ ] 16. **The frontend on a 429** (frontend, S; after 7). Say to wait, not "failed".
+
+### Phase 3 — after
+
+- [ ] 17. **Quotas** (backend, M). Files and bytes per user a day, jobs queued, `POST /workouts/reprocess` at most hourly.
+- [ ] 18. **Fuzz the readers** (backend, M). Native fuzz targets for FIT, TCX and Endomondo, seeded from `testsupport`; a subprocess with rlimits only if they find memory blowups a size cap can't stop.
+- [ ] 19. **Separate keys** (backend + homelab, M). `sources.key_path` for the sealing key, and a `kid` with a second verification key, so the JWT key can rotate without reconnecting COROS or signing everyone out.
+- [ ] 20. **M14's cron token** (backend + frontend + taco, M; after 8). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Read-only by default was decided on 2026-12-25, so the backend's default flips; the expiry is still to settle before exposure.
+- [ ] 21. **Recent sign-ins on the account page** (backend + frontend, S; after 10).
+- [ ] 22. **Password policy for open registration** (backend, S). Minimum length on `POST /auth/register`, a taken email as 409; only if registration is ever opened.
+
 ## Later
 
 - **Repository settings in Terraform.** Master here only takes pull requests (the `default-branch` ruleset), so `just release` can't push, and `seal` works only because the release app is on the ruleset's bypass list (`Integration`, `always`; set by hand 2026-11-22). taiga-frontend has no ruleset at all, so the two have already drifted apart.

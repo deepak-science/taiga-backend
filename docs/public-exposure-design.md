@@ -1,6 +1,14 @@
 # Exposing taiga to the public internet
 
-**Status: proposal, not agreed.** Asked for on 2026-12-22. A design pass only: nothing here is built, and nothing in `ROADMAP.md` changes until it's accepted.
+**Status: accepted 2026-12-25, exposure path B (Cloudflare Tunnel).** Asked for on 2026-12-22. The work list in section 5 is now M20 in `ROADMAP.md`; open questions 2 and 4–7 are still open (section 6).
+
+### Decisions (Deepak, 2026-12-25)
+
+1. **The exposure path is B, Cloudflare Tunnel (orange), as the main ingress.** Cloudflare may see GPS tracks and heart rate in the clear (open question 3).
+2. **The cron token (item 20, M14) is read-only by default** (open question 8). A token that can upload is the exception the user asks for.
+3. **Hourly weather readings are kept as built** (`docs/weather.md`): the hourly sweep and what's stored per workout and source stay as they are.
+
+Item 1 was already done under M18 (`docs/admin.md`, "Failed, panicked and dead jobs"), and item 12 by proxmox-homelab#296. Most of items 2 and 3 landed after this pass was written (e4924c2, 9898c0d); M20 lists what's left of each. M4's token prefix rename (`trygo-` to `taiga-`, #178) is merged; item 8's issuer and audience from config is still item 8's.
 
 What taiga (this API, `taiga-frontend`, the `taco` CLI) would need before it can be reached from the public internet, rather than from the LAN and the tailnet as today.
 Every claim about what exists cites the file it was read from; paths in `proxmox-homelab` and `taiga-frontend` are in those repos.
@@ -116,8 +124,8 @@ Each gap says what exists, what's missing, and whether it **blocks** exposure or
 
 ### Uploads and parser isolation
 
-- **Body cap in the backend.** **Blocks.** `http.MaxBytesReader(w, r.Body, 32<<20)` on `POST /activity_files`, so the limit doesn't depend on nginx. It's the only path without one: COROS downloads and imports are capped already. An `io.LimitReader` in `ReadActivityFile` would be defence in depth only.
-- **Panic recovery in the worker, and a bound on lapsed leases.** **Blocks** (and is worth doing now).
+- **Body cap in the backend.** **Blocks.** *Built since (e4924c2): `app.max_upload_bytes`, 32MiB by default; the `io.LimitReader` is left.* `http.MaxBytesReader(w, r.Body, 32<<20)` on `POST /activity_files`, so the limit doesn't depend on nginx. It's the only path without one: COROS downloads and imports are capped already. An `io.LimitReader` in `ReadActivityFile` would be defence in depth only.
+- **Panic recovery in the worker, and a bound on lapsed leases.** **Blocks** (and is worth doing now). *Built differently under M18: a panic is an ordinary failed attempt, retried with backoff and dead at the attempt limit (`docs/admin.md`, "Failed, panicked and dead jobs"); the bullets below are the original proposal.*
   - A `recover` in `Worker.run` that turns a panic into a permanent error (`dead`, with the stack in the log), so a poison file kills its job, not the server.
   - An OOMKill can't be recovered, so a job whose lease lapsed with `attempts >= MaxAttempts` should go `dead` instead of being claimed again, either in `ClaimJob` or in a sweep just before it.
 - **Fuzzing.** Go native fuzz targets for `ReadFitFile`, `ReadTCXFile` and `ReadEndomondoFile`, seeded with `testsupport.EncodeFIT` and the test files, run for a while in CI. That finds the panics and the inputs that allocate without bound.
@@ -135,7 +143,7 @@ Each gap says what exists, what's missing, and whether it **blocks** exposure or
 
 ### Request logging and audit trail
 
-- **Stop logging what isn't needed.** **Blocks.** Drop the per-request email and claim logging in `internal/tokens/tokens.go` and the `Println` in `UserTokenFromContext`. Replace chi's `middleware.Logger` with one that logs the route pattern, not the URL, and never the query: the metrics middleware already labels by pattern (`docs/metrics.md`). The `/admin` gate's line (`internal/routes/admin.go`) logs the email and the query too; item 10's `audit:` line replaces it.
+- **Stop logging what isn't needed.** **Blocks.** *Mostly built since (9898c0d); chi's `Logger` and `GET /health`'s error text are left (M20 item 3).* Drop the per-request email and claim logging in `internal/tokens/tokens.go` and the `Println` in `UserTokenFromContext`. Replace chi's `middleware.Logger` with one that logs the route pattern, not the URL, and never the query: the metrics middleware already labels by pattern (`docs/metrics.md`). The `/admin` gate's line (`internal/routes/admin.go`) logs the email and the query too; item 10's `audit:` line replaces it.
 - **An audit trail.** **Blocks, small version first.** Structured log lines (`audit:` prefix, JSON) for sign-in success and failure (method, account id if known, client IP), token and session issued, refreshed and revoked, identity linked and unlinked, export, import, and every admin call. That replaces the `/admin` gate's own log line, which carries the email and the query. Plus counters (`taiga_auth_attempts_total{method,outcome}`) for alerting, with no per-user label (`docs/metrics.md`'s rule). A table that users can see ("recent sign-ins" on the account page) can follow.
 
 ### Secrets
@@ -202,8 +210,9 @@ Household members away from home use Tailscale, as the homelab already does for 
 
 - **For:** no inbound port, and the home IP stays hidden. Cloudflare's edge rate limits and bot filtering come in front of section 3's backend limits. Same pattern as gitea, nextcloud and authentik, so nothing new to operate.
 - **Against:**
-  - Cloudflare terminates TLS and sees all traffic, including tokens and every GPS track and export, in the clear. For health and location data that's a real trust decision (open question 3).
-  - The free plan caps request bodies at 100MB, so `POST /import` over 100MB fails at the edge. Keep import on the internal name (`location = /api/import` stays, and the public route excludes it) or chunk it later.
+  - Cloudflare terminates TLS and sees all traffic, including tokens and every GPS track and export, in the clear. For health and location data that's a real trust decision (open question 3; accepted 2026-12-25).
+  - The free plan caps request bodies at 100MB, so `POST /import` over 100MB fails at the edge. Keep import on the internal name (`location = /api/import` stays, and the public route excludes it) or chunk it later. Uploads through `POST /activity_files` (32MB, `app.max_upload_bytes`) are well under it.
+  - The backend must not rely on Cloudflare enforcing any size limit: a request can reach Traefik from inside the cluster or the tailnet, and the edge's cap is Cloudflare's to change. That's why the backend's own cap on `POST /activity_files` (`app.max_upload_bytes`, already in place) is what's relied on, not the edge's; M20 item 2's `io.LimitReader` in `ReadActivityFile` is the defence in depth still left.
   - Client IPs come from `CF-Connecting-IP`, which needs the trusted-proxy chain above.
 - **Cloudflare Access in front** (authentik as its IdP) would add a second wall, but it means signing in twice in the browser, and `taco`'s device flow and refresh would need Access service tokens. It breaks M14's cron token outright. Not recommended.
 
@@ -229,62 +238,22 @@ If the need is real, go with **C**: GPS tracks, home locations and heart rate ar
 
 **B** is the right call if hiding the home IP and having edge rate limiting matter more than Cloudflare seeing the traffic. Either way the work list is the same apart from item 13.
 
+**Decided 2026-12-25: B.** Deepak accepted Cloudflare seeing the data in the clear, so the public route goes through the tunnel and `/api/import` stays on the internal name.
+
 ## 5. Proposed work list
 
-In ROADMAP form, as a new milestone, so it can be pasted in once agreed. Sizes: **S** is under half a day, **M** a day or two, **L** several days. Phase 0 is worth doing whatever is decided; phases 1 and 2 block exposure; phase 3 can follow.
-
-```markdown
-## M20 — Public exposure
-
-The design is docs/public-exposure-design.md. Phases 0–2 come before any public name; phase 3 can follow.
-
-### Phase 0 — whatever is decided
-
-- [ ] 1. **Stop poison jobs crash-looping the server** (backend, S–M). The paths are `process_workout`, `sync_source` and `detect_routes`.
-  - A `recover` in `Worker.run` makes a panicking job `dead`, with its stack logged.
-  - A job whose lease lapsed with `attempts >= MaxAttempts` goes `dead` rather than being claimed again, in `ClaimJob` or a sweep before it. That also ends the loop an OOMKill makes.
-- [ ] 2. **Cap uploads in the backend** (backend, S). `MaxBytesReader` at 32MB on `POST /activity_files`, the one path without a backend cap, so the limit doesn't depend on nginx. An `io.LimitReader` in `ReadActivityFile` as defence in depth.
-- [ ] 3. **Quieter logs** (backend, S). Stop logging emails and claims per request (`internal/tokens`), and the admin's email and query in the `/admin` gate until item 10's `audit:` line replaces it; log the route pattern without the query instead of chi's `Logger`; `GET /health` says "unhealthy" without the error's text.
-- [ ] 4. **Dependabot triage** (backend, S). Close #4, #6 and #25 (superseded); review the rest; add `govulncheck` to `nix flake check`.
-- [ ] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404.
-
-### Phase 1 — before a public name
-
-- [ ] 6. **The client's real IP** (backend + homelab, M; before 7, 10). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
-- [ ] 7. **Rate limits on sign-in** (backend, M; after 6). Token buckets on `POST /auth/tokens` (per IP and per email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login, answering 429 with `Retry-After`.
-- [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
-- [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.
-- [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
-- [ ] 11. **Security headers** (frontend, S–M). CSP, HSTS, nosniff, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `server_tokens off` in nginx; `Cache-Control: no-store` on `/api/`. Checked in a browser with the map and graphs.
-- [ ] 12. **A backup before every deploy** (homelab, M). M19's item, now a prerequisite.
-
-### Phase 2 — the cutover
-
-- [ ] 13. **The public route** (homelab, M; after 1–12). A public IngressRoute (`public` entrypoint, or `web` behind the tunnel) excluding `/api/admin` (and `/api/import` behind Cloudflare), with Traefik `rateLimit`, `inFlightReq` and body-size middlewares; the DNS record; the authentik client's redirect URI and `TAIGA_AUTH_PUBLIC_BASE_URL` moved to the new name.
-- [ ] 14. **Alerts for a public service** (homelab, S–M; with 13). 5xx rate, failed sign-in bursts, edge 429s, restarts and OOMKills, and the blackbox probe that the internal names and `/api/admin` stay unreachable from outside.
-- [ ] 15. **`taco` on the public name** (taco, S; after 7, 13). `taco init <public name>`; honour `Retry-After` on a 429; say so when the server signed it out (item 8).
-- [ ] 16. **The frontend on a 429** (frontend, S; after 7). Say to wait, not "failed".
-
-### Phase 3 — after
-
-- [ ] 17. **Quotas** (backend, M). Files and bytes per user a day, jobs queued, `POST /workouts/reprocess` at most hourly.
-- [ ] 18. **Fuzz the readers** (backend, M). Native fuzz targets for FIT, TCX and Endomondo, seeded from `testsupport`; a subprocess with rlimits only if they find memory blowups a size cap can't stop.
-- [ ] 19. **Separate keys** (backend + homelab, M). `sources.key_path` for the sealing key, and a `kid` with a second verification key, so the JWT key can rotate without reconnecting COROS or signing everyone out.
-- [ ] 20. **M14's cron token** (backend + frontend + taco, M; after 8). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Which default holds, and the expiry, are still to settle before exposure.
-- [ ] 21. **Recent sign-ins on the account page** (backend + frontend, S; after 10).
-- [ ] 22. **Password policy for open registration** (backend, S). Minimum length on `POST /auth/register`, a taken email as 409; only if registration is ever opened.
-```
+The work list is M20 in `ROADMAP.md`, pasted in on 2026-12-25 and kept current there rather than here, so the two can't drift. Sizes: **S** is under half a day, **M** a day or two, **L** several days. Phase 0 is worth doing whatever is decided; phases 1 and 2 block exposure; phase 3 can follow.
 
 The dependencies, as a graph: 6 → 7 → 15, 16; 6 → 10 → 21; 8 → 9, 20; 1–12 → 13 → 14, 15.
-If the answer to open question 1 is "stay on the tailnet", phase 0 still stands, plus 8 (it's M4 anyway) and 12 (it's M19 anyway).
+If the answer to open question 1 is "stay on the tailnet", phase 0 still stands, plus 8 (it's M4 anyway).
 
 ## 6. Open questions for Deepak
 
-1. **Why go public, and for whom?** Household members away from home without Tailscale, a phone, a borrowed machine, someone outside the household? The answer picks between A and B/C, and whether registration stays closed.
-2. **Is the router's WAN:443 forward back?** `docs/traefik-public-entrypoint.md` ends with it removed (2026-12-07 06:05) and audiobookshelf as the only grey route. If it's still off, option C means turning it on again.
-3. **Is Cloudflare allowed to see GPS tracks and heart rate in the clear?** It decides B against C.
+1. **Why go public, and for whom?** Household members away from home without Tailscale, a phone, a borrowed machine, someone outside the household? The answer picks between A and B/C, and whether registration stays closed. *Going public through B was decided 2026-12-25; registration stays as configured.*
+2. **Is the router's WAN:443 forward back?** (Moot for B, which needs no forward; still open.) `docs/traefik-public-entrypoint.md` ends with it removed (2026-12-07 06:05) and audiobookshelf as the only grey route. If it's still off, option C means turning it on again.
+3. **Is Cloudflare allowed to see GPS tracks and heart rate in the clear?** It decides B against C. *Answered 2026-12-25: yes; the path is B.*
 4. **Passwords on the public name?** With `auth.password_login: false`, sign-in is authentik's alone and credential stuffing moves there (authentik has its own lockout). `useradd` accounts would then need authentik linked first.
 5. **Should admin work from outside at all?** This proposes `/api/admin` on the internal name only.
 6. **Backups off NAS2?** The nightly tars and Longhorn's backups both live at home. Does exposure change how much an offsite copy matters?
 7. **One name or two?** `TAIGA_AUTH_PUBLIC_BASE_URL` is a single value: the OIDC callback, the frontend redirects and COROS's redirect URI all come from it. COROS registrations are rows of `source_clients`, keyed by `(kind, issuer, redirect_uri)` (`queries/sources.sql`), so a new name registers a new client the first time someone connects. Keeping `taiga.i.hruday.me` working beside a public name needs that setting to become a list, or the internal name to redirect to the public one.
-8. **The cron token's scope.** Should it be read-only (`taco workouts` in a report) or able to upload (a watch sync script)? That decides whether item 20 needs scopes at all.
+8. **The cron token's scope.** Should it be read-only (`taco workouts` in a report) or able to upload (a watch sync script)? That decides whether item 20 needs scopes at all. *Answered 2026-12-25: read-only by default.*
