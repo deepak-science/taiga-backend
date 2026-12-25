@@ -120,6 +120,7 @@ just test                # Run full test suite with coverage
 just full_test           # Run tests + sqlc vet + sqlc diff
 just test-postgres       # Run the Go tests against a throwaway PostgreSQL (docs/testing.md)
 just vet_sqlc            # Validate sqlc configuration
+just vuln                # govulncheck over ./... (needs the network, so not a flake check; CI runs it too)
 just fmt                 # Format code using nix
 just update              # nix flake update
 ```
@@ -490,6 +491,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
   Docker daemon needed in CI.
 - There's no Nix binary cache step: uploading every build cost about 3½ minutes a run, more than it saved. Only `.#go-cache` is kept, through `actions/cache` (`nix copy` to and from a `file://` store), and saved only when the restore missed.
 - `ci.yml` skips pushes that only touch Markdown, `docs/` or `LICENSE*` (tag pushes always run); `[skip ci]` in the head commit skips any push. `gh workflow run ci --ref <branch>` runs it by hand (an empty commit doesn't: it touches no paths, so the docs-only skip drops it).
+- After the flake check, `ci.yml` runs `nix run .#vuln` (govulncheck, as `just vuln` does). It needs the Go vulnerability database and the module sources, which the sandbox can't fetch, so it's a flake app, not a check. It doesn't fail the job yet (`continue-on-error`) while the pinned Go has known findings (ROADMAP M20 item 4).
 - `commits.yml` checks PR commit subjects and titles are conventional commits.
 - `seal.yml` is a manually-triggered hanko release workflow.
 
