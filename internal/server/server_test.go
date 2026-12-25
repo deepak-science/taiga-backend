@@ -372,3 +372,31 @@ func TestDevelopmentLetsAnImportsTarThrough(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, post("application/x-tar"), "past the content-type check, to the sign-in one")
 	assert.Equal(t, http.StatusUnsupportedMediaType, post("text/plain"))
 }
+
+func TestRequestLogsCarryTheRoutePatternNotTheURL(t *testing.T) {
+	cfg := createTestConfig(t)
+	srv, err := server.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+
+	logs := testsupport.CaptureLogs(t)
+	for _, target := range []string{
+		"/auth/oidc/authentik/callback?code=secretcode&state=secretstate",
+		"/workouts/424242/series?tz=secretzone",
+	} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+	}
+
+	out := logs.String()
+	for _, secret := range []string{"secretcode", "secretstate", "secretzone", "424242", "?"} {
+		assert.NotContains(t, out, secret)
+	}
+	assert.Contains(t, out, "GET /auth/oidc/{provider}/callback ")
+	// Turned away before the sub-router matched, so the pattern stops where chi got to, as the metrics label it.
+	assert.Contains(t, out, "GET /workouts/* 401 ")
+}

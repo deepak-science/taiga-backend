@@ -103,19 +103,23 @@ func Middleware(next http.Handler) http.Handler {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		start := time.Now()
 		next.ServeHTTP(ww, r)
-		route := ""
-		if rc := chi.RouteContext(r.Context()); rc != nil {
-			route = rc.RoutePattern()
-		}
-		if route == "" {
-			route = "unmatched"
-		}
 		status := ww.Status()
 		if status == 0 {
 			status = http.StatusOK
 		}
-		requests.WithLabelValues(method(r.Method), route, strconv.Itoa(status)).Observe(time.Since(start).Seconds())
+		requests.WithLabelValues(method(r.Method), Route(r), strconv.Itoa(status)).Observe(time.Since(start).Seconds())
 	})
+}
+
+// Route is the pattern chi matched for r, such as /workouts/{id}, or "unmatched".
+// Read it once the request has been served: sub-routers fill it in as they match.
+func Route(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil {
+		if route := rc.RoutePattern(); route != "" {
+			return route
+		}
+	}
+	return "unmatched"
 }
 
 // method keeps the label to the standard methods: the client picks the method, and each new label value is a series kept for good.

@@ -188,25 +188,25 @@ func (tok *rsaToker) Authenticator(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenString := tokenFromHeader(r)
 		if tokenString == "" {
-			slog.Debug("request without a bearer token", "path", r.URL.Path)
+			slog.Debug("request without a bearer token")
 			unauthorized(w, r)
 			return
 		}
 
 		userToken, err := tok.DecodeTokenString(tokenString)
 		if err != nil {
-			slog.Debug("request with a token that didn't verify", "path", r.URL.Path, "error", err)
+			slog.Debug("request with a token that didn't verify", "error", err)
 			unauthorized(w, r)
 			return
 		}
 		if userToken.ReadOnly && !readMethods[r.Method] {
-			slog.Debug("read-only token turned away", "user_id", userToken.ID, "method", r.Method, "path", r.URL.Path)
+			slog.Debug("read-only token turned away", "user_id", userToken.ID, "method", r.Method)
 			http.Error(w, "this token is read-only", http.StatusForbidden)
 			return
 		}
 
 		// map our verified fields to our context for later.
-		// Only the user id and the token's kind are logged, and at debug: never the email, the claims or the token.
+		// Only the user id and the token's kind are logged, and at debug: never the email, the claims, the token or the path (the request log has the route).
 		slog.Debug("authenticated request", "user_id", userToken.ID, "token_kind", "access")
 		// this is the only place we should drop this boy on the context, because it's the only place it's authenticated
 		// we can enforce this to some degree with a non-exported type

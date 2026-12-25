@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"gitea.deepak.science/deepak/taiga/internal/coros"
+	"gitea.deepak.science/deepak/taiga/internal/metrics"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"github.com/go-chi/chi/v5"
@@ -60,7 +60,7 @@ func newAdminRouter(m models.Model, o options) http.Handler {
 	return router
 }
 
-// adminOnly answers 404 to anyone without the role, so the surface doesn't show, and logs every admin request with who made it.
+// adminOnly answers 404 to anyone without the role, so the surface doesn't show, and logs every admin request with who made it: the account id and the route pattern, never the path's ids or the query.
 // The role is read from the database each time, not the token, so revoking it works at once.
 func adminOnly(m models.Model, admins models.Admins) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -79,24 +79,11 @@ func adminOnly(m models.Model, admins models.Admins) func(http.Handler) http.Han
 				notFoundHandler(w, r)
 				return
 			}
-			log.Printf("admin: user %d %s %s", userToken.ID, r.Method, auditTarget(r.URL))
 			next.ServeHTTP(w, r)
+			// After serving, since the route pattern is only whole once the sub-router has matched.
+			log.Printf("admin: user %d %s %s", userToken.ID, r.Method, metrics.Route(r))
 		})
 	}
-}
-
-// auditTarget is what an admin request's log line says it touched: the path, and the names of its query parameters but never their values.
-func auditTarget(u *url.URL) string {
-	q := u.Query()
-	if len(q) == 0 {
-		return u.EscapedPath()
-	}
-	names := make([]string, 0, len(q))
-	for name := range q {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return u.EscapedPath() + " ?" + strings.Join(names, ",")
 }
 
 func isAdmin(ctx context.Context, m models.Model, admins models.Admins, userID int32) (bool, error) {
