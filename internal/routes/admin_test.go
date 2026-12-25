@@ -380,8 +380,8 @@ func TestAdminRequestLogsLeaveOutTheEmailAndQueryValues(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 
 	out := logs.String()
-	assert.Contains(t, out, fmt.Sprintf("admin: user %d GET /admin/jobs ?kind,state", userID))
-	for _, secret := range []string{"alice@example.com", "dead", "detect_routes", alice.token} {
+	assert.Contains(t, out, fmt.Sprintf(`admin: user %d GET /admin/jobs"`, userID))
+	for _, secret := range []string{"alice@example.com", "dead", "detect_routes", "state", alice.token} {
 		assert.NotContains(t, out, secret)
 	}
 }

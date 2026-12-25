@@ -2,7 +2,7 @@ package routes
 
 import (
 	"encoding/json"
-	"fmt"
+	"log"
 	"net/http"
 
 	"gitea.deepak.science/deepak/taiga/internal/models"
@@ -25,7 +25,9 @@ func healthFunc(m models.Model) http.HandlerFunc {
 			dbStatus = "no store configured"
 			dbHealthy = false
 		} else if err := m.Healthy(r.Context()); err != nil {
-			dbStatus = fmt.Sprintf("unhealthy: %v", err)
+			// /health answers anyone, and the error's text can name a host, a user or a file, so only the log has it.
+			log.Printf("health: database unhealthy: %v", err)
+			dbStatus = "unhealthy"
 			dbHealthy = false
 		} else {
 			dbStatus = "healthy"
