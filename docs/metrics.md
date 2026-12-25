@@ -9,7 +9,7 @@ app:
   metrics_port: "9464"
 ```
 
-No metric has a per-user label. Label values are kinds, routes, states and outcomes, a fixed handful each; who did what stays in the log.
+No metric has a per-user label. Label values are kinds, routes, states and outcomes, a fixed handful each; who did what stays in the log, and the request log labels each request by the same route pattern, never the URL (`docs/admin.md`).
 
 ## What's there
 

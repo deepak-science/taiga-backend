@@ -17,6 +17,7 @@ import (
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/routes"
 	"gitea.deepak.science/deepak/taiga/internal/store"
+	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	_ "modernc.org/sqlite" // SQLite driver
 )
@@ -203,6 +204,7 @@ func TestHealthWithUnhealthyStore(t *testing.T) {
 
 	router := routes.New(m, getTestTokens(), getTestFileRepo())
 
+	logs := testsupport.CaptureLogs(t)
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	w := httptest.NewRecorder()
 
@@ -220,7 +222,9 @@ func TestHealthWithUnhealthyStore(t *testing.T) {
 
 	database, ok := response["database"].(map[string]interface{})
 	require.True(t, ok)
-	assert.Contains(t, database["status"].(string), "unhealthy:")
+	assert.Equal(t, "unhealthy", database["status"])
+	assert.NotContains(t, w.Body.String(), "connection failed")
+	assert.Contains(t, logs.String(), "connection failed")
 	assert.False(t, database["healthy"].(bool))
 }
 

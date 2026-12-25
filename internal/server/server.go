@@ -127,7 +127,7 @@ func New(cfg *config.Config, opts ...Option) (*Server, error) {
 	// Setup router with middleware
 
 	// Add middleware
-	r.Use(middleware.Logger)
+	r.Use(requestLogger)
 	// Outside Recoverer, so a panic counts as the 500 it becomes.
 	r.Use(metrics.Middleware)
 	r.Use(middleware.Recoverer)
