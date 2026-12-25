@@ -506,7 +506,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 The application provides a comprehensive API for managing activity files (primarily Garmin FIT files) with secure upload, download, and metadata management.
 
 ### Key Features
-- **Secure file upload** with a 32MiB body limit (`app.max_upload_bytes`) and multipart form support
+- **Secure file upload** with a 32MiB body limit (`app.max_upload_bytes`, `413` with a plain-text reason past it) and multipart form support; `workouts.ReadActivityFile` also reads at most 64MiB (`MaxActivityFileBytes`, the import's per-file cap) of any file, and a larger one is `ErrUnreadableFile`
 - **Content-addressable storage** using SHA-256 hashes for deduplication
 - **Metadata management** with RFC3339 timestamps and user ownership
 - **User isolation** - users can only access their own files
