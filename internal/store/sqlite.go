@@ -18,6 +18,9 @@ import (
 
 type sqliteStore struct {
 	db *sql.DB
+	// txTurn holds one token while a transaction runs, so the next waits here for as long as its context allows.
+	// SQLite's own wait isn't a queue: on a slow disk, the unlucky ones outlast busy_timeout and fail with SQLITE_BUSY.
+	txTurn chan struct{}
 }
 
 // sqlConn is what the wrapper needs from database/sql; both *sql.DB and *sql.Tx have it, so queries run the same inside a transaction.
@@ -172,7 +175,8 @@ func GetSqliteStore(cfg *config.Config) (Store, error) {
 	dbconn.SetConnMaxLifetime(5 * time.Minute)
 
 	s := &sqliteStore{
-		db: dbconn,
+		db:     dbconn,
+		txTurn: make(chan struct{}, 1),
 	}
 	return s, nil
 }
@@ -198,7 +202,16 @@ func (s *sqliteStore) Close() error {
 	return nil
 }
 
+// InTx runs one transaction at a time, so fn must not call InTx or InSnapshot on the same store: it would wait for itself.
 func (s *sqliteStore) InTx(ctx context.Context, fn func(db.Querier) error) error {
+	select {
+	case s.txTurn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting to begin a sqlite transaction: %w", ctx.Err())
+	}
+	// Deferred first, so it runs last, after a panic's rollback.
+	defer func() { <-s.txTurn }()
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning sqlite transaction: %w", err)
