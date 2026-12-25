@@ -233,6 +233,10 @@ func deleteActivityFileFunc(m models.Model) http.HandlerFunc {
 
 		log.Printf("Deleting activity file %v", activityFileID)
 		err = m.DeleteActivityFile(ctx, activityFileID, userToken)
+		if models.IsNotFound(err) {
+			notFoundHandler(w, r)
+			return
+		}
 		if errors.Is(err, models.ErrActivityFileInUse) {
 			conflictError(w, err)
 			return
