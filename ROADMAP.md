@@ -153,10 +153,8 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 ### Phase 0 — whatever is decided
 
 - [x] 1. **Stop poison jobs crash-looping the server** (backend, S–M). The paths are `process_workout`, `sync_source` and `detect_routes`. Done under M18 (`docs/admin.md`, "Failed, panicked and dead jobs"): the worker recovers a panic into a failed attempt (`runRecovering`), and `ClaimJob` marks a lapsed lease on its last attempt dead (`KillExhaustedLeases`).
-  - A `recover` in `Worker.run` makes a panicking job `dead`, with its stack logged.
-  - A job whose lease lapsed with `attempts >= MaxAttempts` goes `dead` rather than being claimed again, in `ClaimJob` or a sweep before it. That also ends the loop an OOMKill makes.
-- [ ] 2. **Cap uploads in the backend** (backend, S). `MaxBytesReader` at 32MB on `POST /activity_files`, the one path without a backend cap, so the limit doesn't depend on nginx or on Cloudflare's 100MB edge cap. An `io.LimitReader` in `ReadActivityFile` as defence in depth.
-- [ ] 3. **Quieter logs** (backend, S). Stop logging emails and claims per request (`internal/tokens`), and the admin's email and query in the `/admin` gate until item 10's `audit:` line replaces it; log the route pattern without the query instead of chi's `Logger`; `GET /health` says "unhealthy" without the error's text.
+- [ ] 2. **Cap uploads in the backend** (backend, S). `POST /activity_files` is capped in the backend already (`MaxBytesReader` at `app.max_upload_bytes`, 32MiB by default, answering 413; e4924c2), so the limit depends on neither nginx nor Cloudflare's 100MB edge cap. Left: an `io.LimitReader` in `ReadActivityFile` (`internal/workouts/read.go` still reads with a bare `io.ReadAll`), as defence in depth.
+- [ ] 3. **Quieter logs** (backend, S). 9898c0d did most of it: `internal/tokens` logs only the user id, at debug, and the `/admin` gate logs no email and only the query's parameter names (`auditTarget`). Left: log the route pattern without the query instead of chi's `middleware.Logger` (`internal/server/server.go`), and `GET /health` says "unhealthy" without the error's text (`internal/routes/health.go`).
 - [ ] 4. **Dependabot triage** (backend, S). Close #4, #6 and #25 (superseded); review the rest; add `govulncheck` to `nix flake check`.
 - [ ] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404.
 
@@ -168,7 +166,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.
 - [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
 - [ ] 11. **Security headers** (frontend, S–M). CSP, HSTS, nosniff, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `server_tokens off` in nginx; `Cache-Control: no-store` on `/api/`. Checked in a browser with the map and graphs.
-- [ ] 12. **A backup before every deploy** (homelab, M). M19's item, now a prerequisite.
+- [x] 12. **A backup before every deploy** (homelab, M). Done: proxmox-homelab#296 (2026-12-23), ticked out of M19 into `docs/roadmap-archive.md` (68ea06e).
 
 ### Phase 2 — the cutover
 
