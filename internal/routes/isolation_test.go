@@ -26,6 +26,16 @@ const isolationMarker = "alice-isolation-marker"
 type aliceThings struct {
 	user, file, workout, second, handEntered, route, stretch, job, session, identity, connection int32
 	fileHash                                                                                     string
+	// fileContent is the bytes of Alice's file, which a leaked download would hold.
+	fileContent string
+}
+
+// ownProbe is a request for the caller's own things, with no ids in it.
+type ownProbe struct {
+	path string
+	// aliceHas is set where Alice's answer holds one of her markers, so Bob's lacking them means something.
+	// Unset on purpose where the answer carries none (no names, hash or email), or her things fall outside the window.
+	aliceHas bool
 }
 
 // probe is one request Bob makes: a path with Alice's ids in it, or Bob's own path with them in the body.
@@ -81,6 +91,10 @@ func giveAlice(t *testing.T, a *sourcesAPI, alice *apiClient) aliceThings {
 	require.NoError(t, json.Unmarshal(body, &af))
 	require.NotNil(t, af.FileRepoHash)
 	th.fileHash = *af.FileRepoHash
+	status, body = alice.get(fmt.Sprintf("/activity_files/%d/download", th.file))
+	require.Equal(t, http.StatusOK, status)
+	require.NotEmpty(t, body)
+	th.fileContent = string(body)
 
 	// The same run again, so the two make a route.
 	_, th.second = alice.uploadWorkout(testsupport.EncodeFIT(t, routeDay.AddDate(0, 0, 5), []testsupport.Split{{Meters: 1000, Seconds: 320}}))
@@ -211,22 +225,33 @@ func TestEveryRouteKeepsUsersApart(t *testing.T) {
 	}
 
 	// Routes that read the caller's own things and take no ids: Bob gets his own, and nothing of Alice's may be in it.
-	own := map[string][]string{
-		"GET /activity_files/":         {"/activity_files", "/activity_files?without_workout=true"},
-		"GET /workouts/":               {"/workouts", "/workouts?from=2026-01-01"},
-		"GET /workouts/totals":         {"/workouts/totals"},
-		"GET /workouts/totals/{every}": {"/workouts/totals/week?from=2026-10-01&to=2026-12-01", "/workouts/totals/month?from=2026-01-01&to=2027-01-01", "/workouts/totals/year?from=2025-01-01&to=2027-01-01"},
-		"GET /segments/":               {"/segments"},
-		"GET /segments/yearly-bests":   {"/segments/yearly-bests"},
-		"GET /segments/{name}/best":    {"/segments/1k/best", "/segments/30min/best"},
-		"GET /jobs/":                   {"/jobs"},
-		"GET /routes/":                 {"/routes"},
-		"GET /stretches/":              {"/stretches"},
-		"GET /sources":                 {"/sources"},
-		"GET /auth/me":                 {"/auth/me"},
-		"GET /auth/sessions":           {"/auth/sessions"},
-		"GET /auth/identities":         {"/auth/identities"},
-		"GET /export":                  {"/export"},
+	own := map[string][]ownProbe{
+		// Alice's files all have workouts, so the second lists none of hers.
+		"GET /activity_files/": {{path: "/activity_files", aliceHas: true}, {path: "/activity_files?without_workout=true"}},
+		"GET /workouts/":       {{path: "/workouts", aliceHas: true}, {path: "/workouts?from=2026-01-01", aliceHas: true}},
+		// Totals name a workout only as longest_by_distance and longest_by_time.
+		"GET /workouts/totals": {{path: "/workouts/totals", aliceHas: true}},
+		"GET /workouts/totals/{every}": {
+			{path: "/workouts/totals/week?from=2026-10-01&to=2026-12-01", aliceHas: true},
+			{path: "/workouts/totals/month?from=2026-01-01&to=2027-01-01", aliceHas: true},
+			{path: "/workouts/totals/year?from=2025-01-01&to=2027-01-01", aliceHas: true},
+		},
+		// The standard segments are everyone's.
+		"GET /segments/":             {{path: "/segments"}},
+		"GET /segments/yearly-bests": {{path: "/segments/yearly-bests", aliceHas: true}},
+		// Her runs are a kilometre in about five minutes, so they have no 30-minute effort.
+		"GET /segments/{name}/best": {{path: "/segments/1k/best", aliceHas: true}, {path: "/segments/30min/best"}},
+		// A job carries kinds, states and ids, none of them a marker.
+		"GET /jobs/":      {{path: "/jobs"}},
+		"GET /routes/":    {{path: "/routes", aliceHas: true}},
+		"GET /stretches/": {{path: "/stretches", aliceHas: true}},
+		// A connection carries COROS's name, not Alice's.
+		"GET /sources":         {{path: "/sources"}},
+		"GET /auth/me":         {{path: "/auth/me", aliceHas: true}},
+		"GET /auth/sessions":   {{path: "/auth/sessions", aliceHas: true}},
+		"GET /auth/identities": {{path: "/auth/identities", aliceHas: true}},
+		// The tar names her file files/<sha256>.
+		"GET /export": {{path: "/export", aliceHas: true}},
 	}
 
 	// Routes deliberately left out, and why. A route is only added here by someone who has read its handler.
@@ -283,6 +308,23 @@ func TestEveryRouteKeepsUsersApart(t *testing.T) {
 		}
 	}
 
+	// Everything of Alice's that can be told apart in an answer, by name, so a failure doesn't print a FIT file.
+	markers := map[string]string{
+		"her names":         isolationMarker,
+		"her file's hash":   th.fileHash,
+		"her file's bytes":  th.fileContent,
+		"her email address": "alice@example.com",
+	}
+	found := func(body []byte) []string {
+		var out []string
+		for _, name := range sortedKeys(markers) {
+			if strings.Contains(string(body), markers[name]) {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+
 	for _, key := range sortedKeys(scoped) {
 		method, _, _ := strings.Cut(key, " ")
 		for _, p := range scoped[key] {
@@ -295,23 +337,23 @@ func TestEveryRouteKeepsUsersApart(t *testing.T) {
 				want = []int{http.StatusNotFound}
 			}
 			status, body := bob.send(method, p.path, p.body)
-			assert.Contains(t, want, status, "%s %s as Bob, with a body of %q: %s", method, p.path, p.body, body)
-			assert.NotContains(t, string(body), isolationMarker, "%s %s as Bob", method, p.path)
+			assert.Contains(t, want, status, "%s %s as Bob, with a body of %q", method, p.path, p.body)
+			assert.Empty(t, found(body), "%s %s as Bob shows Alice's", method, p.path)
 		}
 	}
 
-	markers := []string{isolationMarker, th.fileHash, "alice@example.com"}
 	for _, key := range sortedKeys(own) {
 		method, _, _ := strings.Cut(key, " ")
-		for _, path := range own[key] {
-			status, body := bob.send(method, path, "")
-			require.Equal(t, http.StatusOK, status, "%s %s as Bob: %s", method, path, body)
-			for _, m := range markers {
-				assert.NotContains(t, string(body), m, "%s %s as Bob shows Alice's", method, path)
-			}
+		for _, p := range own[key] {
+			status, body := bob.send(method, p.path, "")
+			require.Equal(t, http.StatusOK, status, "%s %s as Bob: %s", method, p.path, body)
+			assert.Empty(t, found(body), "%s %s as Bob shows Alice's", method, p.path)
 			// And the check can see Alice's when it's there.
-			status, body = alice.send(method, path, "")
-			require.Equal(t, http.StatusOK, status, "%s %s as Alice: %s", method, path, body)
+			status, body = alice.send(method, p.path, "")
+			require.Equal(t, http.StatusOK, status, "%s %s as Alice: %s", method, p.path, body)
+			if p.aliceHas {
+				assert.NotEmpty(t, found(body), "%s %s as Alice shows none of her markers, so Bob's answer proves nothing", method, p.path)
+			}
 		}
 	}
 
