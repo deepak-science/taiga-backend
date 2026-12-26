@@ -160,13 +160,17 @@ Each gap says what exists, what's missing, and whether it **blocks** exposure or
 
 ### Trusted proxy and the client's real IP
 
-**Blocks rate limiting and the audit trail.**
+**Blocks rate limiting and the audit trail.** *Backend half built since (`internal/clientip`); the edge's half below is still to do in proxmox-homelab.*
 
 - A backend setting, `app.trusted_proxies` (CIDRs, default empty). The client IP is the rightmost `X-Forwarded-For` entry not in that list, else `RemoteAddr`. Never chi's `middleware.RealIP`, which trusts whatever the client sends.
+  - As built: `app.trusted_proxies` (env `TAIGA_APP_TRUSTED_PROXIES`, comma-separated) takes CIDRs or bare addresses, and a bad entry stops the boot. A peer outside it is the client, whatever headers it sends; `X-Real-IP` is never read. From a trusted peer, the `X-Forwarded-For` lines are read as one list from the right, skipping trusted entries; an entry that won't parse before an untrusted one is found, or a list that's all trusted, gives the peer. IPv4-mapped IPv6 counts as IPv4 and zones are dropped; an entry may carry a port.
+  - `clientip.Middleware` runs before everything else, so the request log has it (`GET /ping 200 18µs client_ip=203.0.113.9`) and rate limits and the audit trail read it with `clientip.FromRequest` (`-` when the peer's address can't be read).
+  - In the cluster the list is the pod network nginx and Traefik are reached from, set in proxmox-homelab with the edge's half. It only helps once every proxy it names writes the header truthfully, so it waits for that.
+  - It reads `X-Forwarded-For` only, not `CF-Connecting-IP`: Cloudflare puts the visitor in `X-Forwarded-For` as well, so with Traefik trusting cloudflared's headers, the same rule finds it. Reading `CF-Connecting-IP` too would be a second header to trust, and is left until that turns out not to hold.
 - nginx: keep `proxy_add_x_forwarded_for`.
 - The edge must set it truthfully:
   - grey public: `traefik-public` uses `externalTrafficPolicy: Local`, so Traefik sees the visitor's address (`docs/traefik-public-entrypoint.md`). Its `forwardedHeaders.trustedIPs` must be empty on `public`, so a client can't inject one.
-  - Cloudflare: Traefik's `web` entrypoint trusts forwarded headers from the cloudflared pods only, and the backend reads `CF-Connecting-IP` through the same rule.
+  - Cloudflare: Traefik's `web` entrypoint trusts forwarded headers from the cloudflared pods only, and the backend finds the visitor in the `X-Forwarded-For` Cloudflare sets, through the same rule (`CF-Connecting-IP` isn't read; see above).
 
 ### Backups before exposure (M19)
 
@@ -213,7 +217,7 @@ Household members away from home use Tailscale, as the homelab already does for 
   - Cloudflare terminates TLS and sees all traffic, including tokens and every GPS track and export, in the clear. For health and location data that's a real trust decision (open question 3; accepted 2026-12-25).
   - The free plan caps request bodies at 100MB, so `POST /import` over 100MB fails at the edge. Keep import on the internal name (`location = /api/import` stays, and the public route excludes it) or chunk it later. Uploads through `POST /activity_files` (32MB, `app.max_upload_bytes`) are well under it.
   - The backend must not rely on Cloudflare enforcing any size limit: a request can reach Traefik from inside the cluster or the tailnet, and the edge's cap is Cloudflare's to change. That's why the backend's own cap on `POST /activity_files` (`app.max_upload_bytes`) is what's relied on, not the edge's, with `ReadActivityFile`'s `io.LimitReader` (64MiB) behind it as defence in depth.
-  - Client IPs come from `CF-Connecting-IP`, which needs the trusted-proxy chain above.
+  - Client IPs come from the `X-Forwarded-For` Cloudflare sets (beside `CF-Connecting-IP`), which needs the trusted-proxy chain above.
 - **Cloudflare Access in front** (authentik as its IdP) would add a second wall, but it means signing in twice in the browser, and `taco`'s device flow and refresh would need Access service tokens. It breaks M14's cron token outright. Not recommended.
 
 ### C. Router port-forward to `traefik-public` (grey)

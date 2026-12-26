@@ -328,6 +328,10 @@ func deleteWorkoutFunc(m models.Model) http.HandlerFunc {
 
 		log.Printf("Deleting workout %v", workoutID)
 		err = m.DeleteWorkout(ctx, workoutID, userToken)
+		if models.IsNotFound(err) {
+			notFoundHandler(w, r)
+			return
+		}
 		if err != nil {
 			log.Printf("Error deleting workout! %v", err)
 			serverError(w, err)

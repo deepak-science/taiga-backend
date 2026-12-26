@@ -400,3 +400,40 @@ func TestRequestLogsCarryTheRoutePatternNotTheURL(t *testing.T) {
 	// Turned away before the sub-router matched, so the pattern stops where chi got to, as the metrics label it.
 	assert.Contains(t, out, "GET /workouts/* 401 ")
 }
+
+func TestRequestLogsCarryTheClientIP(t *testing.T) {
+	cfg := createTestConfig(t)
+	cfg.App.TrustedProxies = []string{"10.42.0.0/16"}
+	srv, err := server.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+
+	logs := testsupport.CaptureLogs(t)
+	get := func(peer, xff string) {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.RemoteAddr = peer
+		req.Header.Set("X-Forwarded-For", xff)
+		req.Header.Set("X-Real-IP", "6.6.6.6")
+		srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	get("10.42.0.7:5555", "203.0.113.9, 10.42.0.8")
+	get("198.51.100.4:4000", "203.0.113.10")
+
+	out := logs.String()
+	assert.Contains(t, out, "GET /ping 200 ")
+	assert.Contains(t, out, " client_ip=203.0.113.9\"", "through a trusted proxy")
+	assert.Contains(t, out, " client_ip=198.51.100.4\"", "a header from an untrusted peer is ignored")
+	assert.NotContains(t, out, "203.0.113.10")
+	assert.NotContains(t, out, "6.6.6.6")
+}
+
+func TestNewRejectsABadTrustedProxy(t *testing.T) {
+	cfg := createTestConfig(t)
+	cfg.App.TrustedProxies = []string{"10.42.0.0/99"}
+	_, err := server.New(cfg)
+	assert.ErrorContains(t, err, "app.trusted_proxies")
+}
