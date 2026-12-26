@@ -10,14 +10,9 @@ Multiple accounts exist only so more than one person can use the same deployment
 This file holds only what's left. What's been built, with the design notes and the looks at the data behind it, is in [docs/roadmap-archive.md](docs/roadmap-archive.md).
 Milestones keep their numbers in both files, so "M13" means the same milestone in either.
 
-**Done in full:** M1 (OIDC sign-in), M3 (deploy), M4 (cleanup), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
+**Done in full:** M1 (OIDC sign-in), M2 (upload hygiene), M3 (deploy), M4 (cleanup), M5 (reprocessing), M11 (time windows), M17 (metrics). Every other milestone below has its built part in the archive.
 
 ---
-
-## M2 — Upload hygiene
-
-- [ ] `taco`: say "already uploaded" on a `200` re-upload, and list and retry the files that failed to parse.
-- [ ] Not handled in the frontend: **stale refreshes** of the list of files with no workout and of the workout list. A refresh that answers after a newer one (an upload batch ending while a retry's refresh is still waiting on the server) puts its older answer over the newer one, until the next refresh or reload. Reads or deletes made on the page can't come back that way (they're filtered out); only an otherwise stale list can. A sequence number per refresh, with all but the latest dropped, would close it. Left on Copilot's review as not worth more passes for now.
 
 ## M6 — Visualisations
 
@@ -54,7 +49,7 @@ COROS syncs through its MCP server (`docs/sources.md`); Endomondo JSON and Googl
 - [ ] **Watching COROS's tool surface.** In December 2026 it dropped `getActivityDetail` (now `queryActivitySummary`), and the only sign was a vague `Unknown tool` and, after 3 hours, the homelab's `TaigaSourceFailing`. Built in taiga (`docs/sources.md`, "Watching the tools"); the alert is left, and is a proxmox-homelab change, not this repo's.
   - [x] Each sync checks `tools/list` for the three tools taiga calls, and fails naming the one that's gone (`coros.ErrToolMissing`); a missing figures tool only costs the figures and goes in `last_error`, since that's all its other failures cost.
   - [x] `taiga_source_tool_available{kind, tool}` (1 or 0, the three names only).
-  - [ ] A homelab alert on it that fires within the hour (`min by (tool) (taiga_source_tool_available) == 0`, in `docs/metrics.md`), and on `absent(taiga_source_tool_available)` while sources are on, since the gauge only exists once a sync has run in the process: proxmox-homelab.
+  - [ ] A homelab alert on it that fires within the hour (`min by (tool) (taiga_source_tool_available) == 0`, in `docs/metrics.md`), and on `absent(taiga_source_tool_available)` while sources are on, since the gauge only exists once a sync has run in the process: proxmox-homelab#306, open. Its `TaigaSourceToolsUnknown` would fire falsely if `TAIGA_SOURCES_COROS_ENABLED` is turned off while connections remain: `taiga_source_connections` counts them from the database either way, and with sources off no sync runs to set the gauge. Nothing exported says whether sources are on, so the rule can't tell; its description says to check the setting.
   - [x] A logged line whenever one of the three tools' input schemas hashes differently, as a record of when COROS changed it (in memory, so each start logs a baseline).
   - Same tool, new wording isn't caught by these: that's a parse failure, which logs the reply whole.
 - [ ] Pickleball arrives as FIT sport `racket`, so it is named "Madison evening racket"; `sportNouns` has no better word for it.
@@ -110,7 +105,6 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
-- [ ] **Showing it in the list**: an optional column in the workout list and in `taco workouts`, from the `weather` each workout carries in `GET /workouts` (the start-and-end mean of temperature, wind speed and wind direction as a vector; `wind_direction_deg` is null when the two winds cancel). The wind arrow on the map is built (archived).
 - [ ] **Using it**, which is the point:
   - Filter and group by conditions: best 5k above 25°C, this route on cold days.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.
@@ -133,7 +127,6 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 - [ ] **Replacing the deployment's registration with COROS.**
 - [x] **Why files failed to parse,** as counts by reason. By user is done; the reason is stored on the file (`parse_failure`) and counted on `GET /admin/deployment`.
 - [x] **A job can't take the server down:** a handler's panic is a failed attempt, and a job whose attempts keep killing the process goes dead at the attempt limit instead of being claimed forever (`docs/admin.md`, "Failed, panicked and dead jobs").
-- [ ] **`taco admin ...`** for the same calls, so the runbook's `kubectl exec` lines go away.
 
 ## M19 — Export, import and backups
 
@@ -156,11 +149,13 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [x] 2. **Cap uploads in the backend** (backend, S). Done: `POST /activity_files` is capped in the backend (`MaxBytesReader` at `app.max_upload_bytes`, 32MiB by default, answering 413 with a plain reason; e4924c2), so the limit depends on neither nginx nor Cloudflare's 100MB edge cap; and `ReadActivityFile` reads through an `io.LimitReader` at `workouts.MaxActivityFileBytes` (64MiB, the import's per-file cap) as defence in depth, turning a larger file away as unreadable.
 - [x] 3. **Quieter logs** (backend, S). `internal/tokens` logs only the user id, at debug, never the email, claims or path (9898c0d and after). Each request is logged by its own middleware (`internal/server/requestlog.go`), not chi's `middleware.Logger`: method, route pattern (`metrics.Route`, the metrics' label), status and duration, never the URL or query. The `/admin` gate logs the account id and route pattern only, until item 10's `audit:` line replaces it. `GET /health` says "unhealthy" and logs the error's text instead (`internal/routes/health.go`).
 - [ ] 4. **Dependabot triage** (backend, S). Close #4, #6 and #25 (superseded); review the rest; add `govulncheck` to `nix flake check`. #4, #6 and #25 are closed and no other Dependabot PR is open (2026-12-25). `govulncheck` runs as `just vuln` (`nix run .#vuln`) and a CI step, not in `nix flake check`: it needs the vulnerability database and the module sources, which the sandbox can't fetch. Left: its first run found six standard library vulnerabilities in the pinned nixpkgs' Go 1.27.4 (GO-2026-7037, -7038, -7039, -7049, -7051, -7052), all fixed in 1.27.5, which today's nixpkgs-unstable has; bump nixpkgs, then drop the CI step's `continue-on-error` so a finding fails the build.
-- [ ] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404.
+- [x] 5. **A route-wide isolation test** (backend, S–M). From `chi.Walk`, call every mounted route as user B with user A's ids and expect 404. Done: `TestEveryRouteKeepsUsersApart` (`internal/routes/isolation_test.go`, `docs/testing.md`); a route it hasn't classified fails it. It found `DELETE /workouts/{id}` and `DELETE /activity_files/{id}` answering 204 to another user's id (deleting nothing), now 404.
 
 ### Phase 1 — before a public name
 
 - [ ] 6. **The client's real IP** (backend + homelab, M; before 7, 10). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
+  - [x] Backend: `app.trusted_proxies` and `internal/clientip`, the request log's `client_ip=`; `clientip.FromRequest` for 7 and 10.
+  - [ ] Homelab (proxmox-homelab): Traefik's entrypoint trust (none on `public`, cloudflared's only on `web`) and `TAIGA_APP_TRUSTED_PROXIES` set to the pod network.
 - [ ] 7. **Rate limits on sign-in** (backend, M; after 6). Token buckets on `POST /auth/tokens` (per IP and per email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login, answering 429 with `Retry-After`.
 - [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
 - [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.

@@ -162,6 +162,25 @@ func TestMaxUploadBytesIsBounded(t *testing.T) {
 	}
 }
 
+// From env, app.trusted_proxies is comma-separated; a bad entry stops the boot rather than trusting less (or more) than meant.
+func TestTrustedProxies(t *testing.T) {
+	clearEnvVars(t)
+	t.Chdir(t.TempDir())
+
+	cfg, err := config.Load("config")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.App.TrustedProxies, "trusts no proxy unless told")
+
+	t.Setenv("TAIGA_APP_TRUSTED_PROXIES", "10.42.0.0/16,fd00:42::/48")
+	cfg, err = config.Load("config")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.42.0.0/16", "fd00:42::/48"}, cfg.App.TrustedProxies)
+
+	t.Setenv("TAIGA_APP_TRUSTED_PROXIES", "10.42.0.0/16,10.0.0.0/33")
+	_, err = config.Load("config")
+	assert.ErrorContains(t, err, "app.trusted_proxies")
+}
+
 // A deployment configured only by env must reach keys that have no default.
 func TestEnvironmentVariablesReachKeysWithoutDefaults(t *testing.T) {
 	clearEnvVars(t)

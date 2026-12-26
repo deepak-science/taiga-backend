@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"gitea.deepak.science/deepak/taiga/internal/clientip"
 	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
 	"gitea.deepak.science/deepak/taiga/internal/jobs"
@@ -121,12 +122,20 @@ func New(cfg *config.Config, opts ...Option) (*Server, error) {
 		routes.WithDeployment(routes.Deployment{Build: so.build, Weather: cfg.Weather.Provider, Metrics: cfg.App.MetricsPort != ""}),
 	)
 
+	clientIPs, err := clientip.New(cfg.App.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("Trusted proxies: %v", cfg.App.TrustedProxies)
+
 	// Create chi router for middleware
 	r := chi.NewRouter()
 
 	// Setup router with middleware
 
 	// Add middleware
+	// First, so the log line and every handler has the client IP (clientip.FromRequest).
+	r.Use(clientIPs.Middleware)
 	r.Use(requestLogger)
 	// Outside Recoverer, so a panic counts as the 500 it becomes.
 	r.Use(metrics.Middleware)
