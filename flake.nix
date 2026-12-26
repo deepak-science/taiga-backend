@@ -185,6 +185,30 @@
         go-cache = pkgs.taiga-go-cache;
       });
 
+      # `nix run .#vuln` (`just vuln`, and a CI step): govulncheck over ./... in the current directory.
+      # Not a check: it needs the Go vulnerability database (vuln.go.dev) and the module sources, both network fetches the sandbox forbids,
+      # and a pinned snapshot of the database would only report what was known when it was pinned.
+      apps = eachSystem (pkgs: {
+        vuln = {
+          type = "app";
+          program = "${
+            pkgs.writeShellApplication {
+              name = "taiga-vuln";
+              # The same Go the package is built with, so the standard library findings are the binary's.
+              runtimeInputs = [
+                pkgs.go
+                pkgs.govulncheck
+                # cgo (go-sqlite3) needs a C compiler to load the packages.
+                pkgs.stdenv.cc
+              ];
+              text = ''
+                govulncheck "$@" ./...
+              '';
+            }
+          }/bin/taiga-vuln";
+        };
+      });
+
       # default devshell
       devShells = eachSystem (pkgs: {
         default = pkgs.mkShell {

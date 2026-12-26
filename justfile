@@ -33,6 +33,10 @@ test:
 test-postgres *packages='./...':
     ./scripts/with-postgres.sh go test {{ packages }}
 
+# vuln: govulncheck over ./... against the Go vulnerability database (a network fetch, so not part of `nix flake check`); arguments go to govulncheck, e.g. `just vuln -show verbose`
+vuln *args='':
+    nix run .#vuln -- {{ args }}
+
 # Vet sqlc
 vet_sqlc:
     #!/usr/bin/env bash

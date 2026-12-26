@@ -57,6 +57,11 @@ jobs:
       # The checks include the binary (its build runs the tests) and the image, so the next step only links the result.
       - name: Flake check (formatting, lint, tests, binary, image)
         run: nix flake check --print-build-logs
+      # govulncheck needs the vulnerability database and the module sources, which the flake check's sandbox can't fetch, so it runs here (just vuln).
+      # Not blocking yet: the pinned nixpkgs' Go (1.27.4) has standard library findings fixed in 1.27.5, which a nixpkgs bump brings.
+      - name: Vulnerabilities (govulncheck)
+        continue-on-error: true
+        run: nix run .#vuln
       - name: Export dependency cache
         if: steps.go-cache-restore.outputs.cache-hit != 'true'
         # Uncompressed: the cache is already a zstd tarball.
