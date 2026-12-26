@@ -54,3 +54,16 @@ What still runs on SQLite, or on no database, whatever the variable says:
 
 The throwaway server is initialised with `--no-locale`, so text sorts by byte (the `C` collation).
 A deployment with another collation can order text differently; no test covers that.
+
+## Keeping users apart
+
+`TestEveryRouteKeepsUsersApart` (`internal/routes/isolation_test.go`) is the check that one account never reaches another's things.
+Alice gets one of everything an id can name (a file, workouts from a sync and by hand, a route, a stretch, a job, a CLI session, a linked sign-in, a COROS connection, weather and COROS's figures), and Bob some workouts and a route of his own.
+It walks the router with `chi.Walk`, and every route it finds must be in exactly one of three tables:
+
+- `scoped`: routes that take an id. Bob calls them with Alice's ids, in the path or the body, and must get `404` (an unknown id in a body is `422` where the route says so), with none of her markers in the answer: her names, her file's hash or bytes, or her email. Alice makes each `GET` too, so a `404` that everyone gets doesn't pass for isolation. Bob isn't an admin, so all of `/admin` is here as `404`.
+- `own`: routes that read the caller's own things and take no id. Bob's answer must hold none of her markers. Each path says whether Alice's own answer holds one (`aliceHas`), and where it does the test checks that it does, so a window that misses her workouts or a field that goes away can't leave the check proving nothing; the rest, such as `/segments` and `/jobs`, carry none on purpose.
+- `exempt`: public routes, and those whose credential isn't an account's (a refresh token, a device code, a flow cookie) or that only make the caller's own things, each with the reason.
+
+A route in none of them, or classified but no longer mounted, fails the test, so a new route is classified before it lands.
+Afterwards Alice must still have everything Bob tried to change or delete.

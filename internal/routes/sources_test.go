@@ -29,13 +29,15 @@ import (
 
 // sourcesAPI is the API with COROS turned on against a fake, and a worker to run its sync jobs.
 type sourcesAPI struct {
-	t      *testing.T
-	srv    *httptest.Server
-	m      models.Model
-	toker  tokens.Toker
-	fake   *testsupport.FakeCOROS
-	worker *jobs.Worker
-	repo   filerepo.FileRepo
+	t   *testing.T
+	srv *httptest.Server
+	// handler is the API's router, without the server's middleware, for walking its routes.
+	handler http.Handler
+	m       models.Model
+	toker   tokens.Toker
+	fake    *testsupport.FakeCOROS
+	worker  *jobs.Worker
+	repo    filerepo.FileRepo
 	// now is the clock the worker and the connections go by.
 	now time.Time
 }
@@ -54,6 +56,7 @@ func newSourcesAPI(t *testing.T) *sourcesAPI {
 	require.NoError(t, err)
 	manager.Now = func() time.Time { return a.now }
 	handler = routes.New(m, toker, repo, routes.WithSources(manager))
+	a.handler = handler
 	a.worker = jobs.NewWorker(m, repo)
 	a.worker.Sources = manager
 	a.worker.Now = func() time.Time { return a.now }

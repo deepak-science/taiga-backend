@@ -90,6 +90,10 @@ func (m *storeModel) UpdateWorkout(ctx context.Context, id int32, workout *Worko
 func (m *storeModel) DeleteWorkout(ctx context.Context, id int32, userToken *tokens.UserToken) error {
 	log.Printf("Deleting workout %d", id)
 	err := m.store.InTx(ctx, func(q db.Querier) error {
+		// Someone else's workout, or none, is not found rather than a delete of nothing.
+		if _, err := q.GetWorkout(ctx, &db.GetWorkoutParams{ID: id, UserID: userToken.ID}); err != nil {
+			return err
+		}
 		// SQLite doesn't enforce ON DELETE CASCADE without a per-connection pragma, so clear dependents explicitly.
 		if err := q.DeleteSegmentsByWorkout(ctx, &db.DeleteSegmentsByWorkoutParams{WorkoutID: id, UserID: userToken.ID}); err != nil {
 			return err

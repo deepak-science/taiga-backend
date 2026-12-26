@@ -144,6 +144,11 @@ func (m *storeModel) DeleteActivityFile(ctx context.Context, id int32, userToken
 		return err
 	}
 
+	// Someone else's file, or none, is not found rather than a delete of nothing.
+	if _, err := querier.GetActivityFile(ctx, &db.GetActivityFileParams{ID: id, UserID: &userToken.ID}); err != nil {
+		return err
+	}
+
 	// Postgres would reject this with an FK violation and SQLite would leave the workouts pointing at nothing, so refuse up front either way.
 	referencing, err := querier.GetWorkoutsByActivityFile(ctx, &db.GetWorkoutsByActivityFileParams{
 		ActivityFileID: &id,
