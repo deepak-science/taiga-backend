@@ -216,6 +216,8 @@ func TestEveryRouteKeepsUsersApart(t *testing.T) {
 		"GET /admin/accounts":                      {{path: "/admin/accounts"}},
 		"POST /admin/accounts":                     {{path: "/admin/accounts", body: `{"email":"mallory@example.com","password":"password123"}`}},
 		"DELETE /admin/accounts/{userid}/sessions": {{path: fmt.Sprintf("/admin/accounts/%d/sessions", th.user)}},
+		"POST /admin/accounts/{userid}/disable":    {{path: fmt.Sprintf("/admin/accounts/%d/disable", th.user)}},
+		"POST /admin/accounts/{userid}/enable":     {{path: fmt.Sprintf("/admin/accounts/%d/enable", th.user)}},
 		"GET /admin/deployment":                    {{path: "/admin/deployment"}},
 		"GET /admin/jobs":                          {{path: fmt.Sprintf("/admin/jobs?user_id=%d", th.user)}},
 		"DELETE /admin/jobs/{jobid}":               {{path: fmt.Sprintf("/admin/jobs/%d", th.job)}},

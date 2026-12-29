@@ -41,6 +41,11 @@ func (m *storeModel) RestoreAccount(ctx context.Context, acct *backup.Account, f
 			return nil, fmt.Errorf("granting admin: %w", err)
 		}
 	}
+	if acct.DisabledAt != nil {
+		if _, err := q.DisableUser(ctx, &db.DisableUserParams{ID: user.ID, DisabledAt: timestamptz(*acct.DisabledAt)}); err != nil {
+			return nil, fmt.Errorf("disabling the account: %w", err)
+		}
+	}
 	token := &tokens.UserToken{ID: user.ID, Email: user.Email}
 	report := &RestoreReport{UserID: user.ID}
 	for _, id := range acct.Identities {

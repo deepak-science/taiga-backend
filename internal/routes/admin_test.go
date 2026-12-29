@@ -97,6 +97,7 @@ type adminAccount struct {
 	FilesWithoutWorkout int64      `json:"files_without_workout"`
 	CLISessions         int64      `json:"cli_sessions"`
 	LastSeenAt          *time.Time `json:"last_seen_at"`
+	DisabledAt          *time.Time `json:"disabled_at"`
 }
 
 func adminAccounts(t *testing.T, c *apiClient) map[string]adminAccount {

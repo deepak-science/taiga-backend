@@ -285,6 +285,13 @@ func (m *storeModel) ExchangeDeviceCode(ctx context.Context, deviceCode string, 
 		if err != nil {
 			return err
 		}
+		// Approved, then disabled before the CLI came for its grant: the code is used up, and the CLI is turned away as if denied.
+		if err := accountEnabled(ctx, q, user.ID); errors.Is(err, ErrAccountDisabled) {
+			answer = ErrAccessDenied
+			return nil
+		} else if err != nil {
+			return err
+		}
 		refresh, err := secret()
 		if err != nil {
 			return err
@@ -331,6 +338,13 @@ func (m *storeModel) RefreshCLISession(ctx context.Context, refreshToken string,
 		if session.Kind != sessionCLI || !session.ExpiresAt.Time.After(now) {
 			answer = ErrInvalidGrant
 			return nil
+		}
+		// Disabling deletes the account's sessions, so this is only a refresh that raced the disable.
+		if err := accountEnabled(ctx, q, session.UserID); errors.Is(err, ErrAccountDisabled) {
+			answer = ErrInvalidGrant
+			return nil
+		} else if err != nil {
+			return err
 		}
 		next, err := secret()
 		if err != nil {
@@ -401,6 +415,9 @@ func (m *storeModel) StartBrowserSession(ctx context.Context, userID int32, now 
 	if err != nil {
 		return 0, err
 	}
+	if err := accountEnabled(ctx, q, userID); err != nil {
+		return 0, err
+	}
 	row, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
 		UserID: userID, Name: sessionBrowser, TokenHash: hashSecret(unused),
 		CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(tokens.Lifetime)), Kind: sessionBrowser,
@@ -424,7 +441,8 @@ func (m *storeModel) CheckSession(ctx context.Context, sid, userID int32) (bool,
 	if err != nil {
 		return false, err
 	}
-	if row.UserID != userID || !row.ExpiresAt.Time.After(time.Now()) {
+	// Disabling an account deletes its sessions too; reading the flag here as well covers a sign-in that raced the disable.
+	if row.UserID != userID || !row.ExpiresAt.Time.After(time.Now()) || row.DisabledAt.Valid {
 		return false, tokens.ErrSessionEnded
 	}
 	return row.ReadOnly, nil
@@ -469,6 +487,9 @@ func (m *storeModel) CreateCLIToken(ctx context.Context, name string, readOnly b
 	}
 	q, err := m.store.GetQuerier()
 	if err != nil {
+		return nil, err
+	}
+	if err := accountEnabled(ctx, q, userToken.ID); err != nil {
 		return nil, err
 	}
 	row, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{

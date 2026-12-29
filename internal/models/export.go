@@ -53,6 +53,10 @@ func (m *storeModel) ExportDeployment(ctx context.Context, fetched bool, now tim
 				CreatedAt:     u.CreatedAt.Time.UTC(),
 				Identities:    []backup.Identity{},
 			}
+			if u.DisabledAt.Valid {
+				t := u.DisabledAt.Time.UTC()
+				acct.DisabledAt = &t
+			}
 			ids, err := q.ListIdentitiesByUser(ctx, u.ID)
 			if err != nil {
 				return err

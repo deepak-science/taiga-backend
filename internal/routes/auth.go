@@ -93,7 +93,7 @@ func oidcLogin(reg *oidc.Registry) http.HandlerFunc {
 }
 
 // signInErrors are safe and useful to show the user as they are; anything else is logged and reported as a plain failure.
-var signInErrors = []error{oidc.ErrFlow, models.ErrSignupClosed, models.ErrNoEmail, models.ErrEmailTaken, models.ErrIdentityTaken}
+var signInErrors = []error{oidc.ErrFlow, models.ErrSignupClosed, models.ErrNoEmail, models.ErrEmailTaken, models.ErrIdentityTaken, models.ErrAccountDisabled}
 
 func signInMessage(p *oidc.Provider, err error) string {
 	var pe *oidc.ProviderError
@@ -247,6 +247,10 @@ func unlinkIdentity(m models.Model, o options) http.HandlerFunc {
 	}
 }
 
+func accountDisabled(w http.ResponseWriter) {
+	http.Error(w, "this account is disabled; ask an admin", http.StatusForbidden)
+}
+
 func registrationClosed(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "registration is closed; ask an admin for an account", http.StatusForbidden)
 }
@@ -331,6 +335,11 @@ func createTokenFunc(m models.Model, tok tokens.Toker, byEmail *ratelimit.Limite
 			return
 		}
 		token, err := browserToken(ctx, m, tok, user.ID, user.Email)
+		if errors.Is(err, models.ErrAccountDisabled) {
+			// Only after the password checked out, so the answer says nothing about an account to someone without it.
+			accountDisabled(w)
+			return
+		}
 		if err != nil {
 			log.Printf("Failed to encode user: %v", err)
 			serverError(w, err)

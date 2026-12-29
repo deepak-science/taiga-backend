@@ -131,15 +131,17 @@ WHERE
   id = $1;
 
 -- name: GetLiveSession :one
--- The token check, on every authenticated request: by primary key, so one indexed lookup.
+-- The token check, on every authenticated request: by primary key, so one indexed lookup, with whether an admin has disabled the account.
 SELECT
-  user_id,
-  read_only,
-  expires_at
+  cli_sessions.user_id,
+  cli_sessions.read_only,
+  cli_sessions.expires_at,
+  users.disabled_at
 FROM
   cli_sessions
+  JOIN users ON users.id = cli_sessions.user_id
 WHERE
-  id = $1;
+  cli_sessions.id = $1;
 
 -- name: ListCliSessionsByUser :many
 -- Browser sessions aren't listed: there's one per sign-in, and each lasts only as long as its token.

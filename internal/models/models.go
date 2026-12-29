@@ -64,6 +64,9 @@ type Model interface {
 	StartBrowserSession(ctx context.Context, userID int32, now time.Time) (int32, error)
 	// CheckSession is the token check's question on every request (tokens.SessionChecker).
 	CheckSession(ctx context.Context, sid, userID int32) (readOnly bool, err error)
+	// SetAccountDisabled disables an account (ending its sessions, keeping its data) or enables it again, for an admin (actorID) or cmd/admin (0).
+	SetAccountDisabled(ctx context.Context, admins Admins, actorID, userID int32, disabled bool, now time.Time) (*AccountState, error)
+	AccountByEmail(ctx context.Context, email string) (*UserNoPassword, error)
 	// CreateCLIToken makes a named session straight from the account page, for a cron job with no one to approve a code; ErrTokenName for a bad name.
 	CreateCLIToken(ctx context.Context, name string, readOnly bool, now time.Time, userToken *tokens.UserToken) (*CLIToken, error)
 	RevokeCLISessionByToken(ctx context.Context, refreshToken string) error

@@ -11,8 +11,8 @@ import (
 const Format = "taiga-backup"
 
 // Version is the format this code writes; Read takes any version up to it.
-// 2 added an account's admin, 3 a correction's name.
-const Version = 3
+// 2 added an account's admin, 3 a correction's name, 4 when an account was disabled.
+const Version = 4
 
 // The two kinds of archive: one user's export, and a whole deployment's backup.
 const (
@@ -98,7 +98,9 @@ type Account struct {
 	Password      []byte `json:"password"`
 	EmailVerified bool   `json:"email_verified"`
 	// Admin is the role granted in the database, not one auth.admins gives.
-	Admin      bool       `json:"admin,omitempty"`
+	Admin bool `json:"admin,omitempty"`
+	// DisabledAt is when an admin disabled the account; left out while it's enabled.
+	DisabledAt *time.Time `json:"disabled_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	Identities []Identity `json:"identities"`
 	Data       `json:"-"`
