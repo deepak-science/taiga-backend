@@ -11,7 +11,7 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
 - **cmd/server**: Application entrypoint with graceful shutdown and automatic migrations
 - **cmd/migrate**: Standalone migration tool with up/down/steps/goto commands
 - **cmd/useradd**: Create an account while registration is closed (`-admin` gives it the admin role)
-- **cmd/admin**: Grant, revoke or list the admin role (`docs/admin.md`); the API never grants it
+- **cmd/admin**: Grant, revoke or list the admin role (`docs/admin.md`); the API never grants it. `-disable` and `-enable` an account too, as the admin API does
 - **cmd/backup**, **cmd/restore**: The whole deployment's backup, every account with its password hash and linked sign-ins (`docs/backup.md`); restore only into an empty deployment
 - **cmd/fit_view**: Utility for viewing FIT (Garmin) workout files
 
@@ -174,7 +174,7 @@ just exec-docker         # Run interactive shell in Docker container
 go run cmd/fit_view/main.go --filename file.fit  # View FIT workout files
 go run cmd/migrate/main.go [options]    # Manual database migrations
 go run cmd/useradd/main.go -email you@example.com  # Create an account while registration is closed (prompts for the password; -admin for the admin role; in the cluster: kubectl -n taiga exec -it deploy/taiga-backend -- useradd -email ...)
-go run cmd/admin/main.go -grant you@example.com   # Give an existing account the admin role (-revoke, -list)
+go run cmd/admin/main.go -grant you@example.com   # Give an existing account the admin role (-revoke, -list, -disable, -enable)
 go run cmd/backup/main.go -o taiga.tar   # Back up every account (in the cluster: kubectl -n taiga exec deploy/taiga-backend -- backup > taiga.tar); never migrates
 go run cmd/restore/main.go -i taiga.tar  # Restore a backup into an empty deployment
 ```
@@ -436,6 +436,7 @@ sources:
 ### Admin API (requires JWT token and the admin role; `docs/admin.md`)
 - `GET /auth/me` (any signed-in user) - `{id, email, display_name, admin}`, so the frontend knows whether to show the admin link
 - Everything under `/admin` answers `404` without the role, which is read from the database on each request (`users.is_admin`, or a verified email `auth.admins` lists), and logs who made it. It shows counts, states and errors, never an account's workouts, files or tokens
+- `POST /admin/accounts/{id}/disable` - `{id, disabled_at, ended_sessions}`: ends every session the account has and refuses its sign-ins until `POST /admin/accounts/{id}/enable` (`{id, disabled_at: null, ended_sessions: 0}`); its data stays. The token check reads `users.disabled_at` with the session (`GetLiveSession`), and every way of starting a session asks first (`models.ErrAccountDisabled`: a password sign-in is `403` once the password checks out, a provider's lands with the error, a refresh is `invalid_grant`, a pending device grant `access_denied`). `404` for an unknown account, `409` for the admin's own or the last enabled admin; `GET /admin/accounts` carries `disabled_at`
 - `GET /admin/deployment` (build, processor and migration versions, workouts behind, totals, `files_without_workout` and `files_without_workout_by_reason` (counts by `parse_failure`, `unknown` for none recorded), features, and the queue from `models.MetricsSnapshot`), `GET /admin/accounts` and `POST /admin/accounts`, `DELETE /admin/accounts/{id}/sessions`, `GET /admin/jobs?state=&kind=&user_id=`, `POST /admin/jobs/{id}/retry`, `DELETE /admin/jobs/{id}`, `POST /admin/reprocess` (`{"user_id": N}`, or null for everyone), `GET /admin/sources`
 
 ### Jobs API (requires JWT token)
