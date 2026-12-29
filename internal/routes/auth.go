@@ -12,6 +12,7 @@ import (
 
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/oidc"
+	"gitea.deepak.science/deepak/taiga/internal/ratelimit"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"github.com/go-chi/chi/v5"
 )
@@ -26,14 +27,14 @@ func newAuthRouter(m models.Model, tok tokens.Toker, o options) http.Handler {
 		router.Post("/tokens", passwordLoginOff)
 	case o.registrationOpen:
 		router.Post("/register", postUser(m))
-		router.Post("/tokens", createTokenFunc(m, tok))
+		router.With(limitByIP(o.limits.LoginIP)).Post("/tokens", createTokenFunc(m, tok, o.limits.LoginEmail))
 	default:
 		router.Post("/register", registrationClosed)
-		router.Post("/tokens", createTokenFunc(m, tok))
+		router.With(limitByIP(o.limits.LoginIP)).Post("/tokens", createTokenFunc(m, tok, o.limits.LoginEmail))
 	}
 
 	mountDeviceSignIn(router, m, tok, o)
-	router.Get("/oidc/{provider}/login", oidcLogin(o.oidc))
+	router.With(limitByIP(o.limits.OIDCLogin)).Get("/oidc/{provider}/login", oidcLogin(o.oidc))
 	router.Get("/oidc/{provider}/callback", oidcCallback(m, tok, o.oidc))
 	router.Group(func(r chi.Router) {
 		r.Use(tok.Authenticator)
@@ -295,7 +296,7 @@ type createdToken struct {
 	Token string `json:"token"`
 }
 
-func createTokenFunc(m models.Model, tok tokens.Toker) http.HandlerFunc {
+func createTokenFunc(m models.Model, tok tokens.Toker, byEmail *ratelimit.Limiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
 		ctx := r.Context()
@@ -312,6 +313,11 @@ func createTokenFunc(m models.Model, tok tokens.Toker) http.HandlerFunc {
 		err = dec.Decode(&struct{}{})
 		if err != io.EOF {
 			badRequestError(w, err)
+			return
+		}
+
+		// After the IP's bucket (the route's middleware), so guessing one account's password from many addresses is slow too.
+		if !allowEmail(w, byEmail, creds.Email) {
 			return
 		}
 

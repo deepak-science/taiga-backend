@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -71,7 +72,47 @@ type AuthConfig struct {
 	OIDC       []OIDCProvider `mapstructure:"oidc"`
 	// Emails whose accounts hold the admin role once the email is verified, beside those cmd/admin grants it to; from env, comma-separated.
 	Admins []string `mapstructure:"admins"`
+	// Token buckets on the sign-in endpoints (docs/rate-limits.md).
+	RateLimits RateLimitsConfig `mapstructure:"rate_limits"`
 }
+
+// RateLimitsConfig shapes the sign-in rate limits: one bucket per key, Burst requests at once and then one every Every (docs/rate-limits.md).
+type RateLimitsConfig struct {
+	// On unless set false.
+	Enabled bool `mapstructure:"enabled"`
+	// The most keys each limit keeps a bucket for; past it the least recently used goes.
+	MaxKeys int `mapstructure:"max_keys"`
+	// POST /auth/tokens per client IP, and per email whatever the IP.
+	LoginIP    RateLimit `mapstructure:"login_ip"`
+	LoginEmail RateLimit `mapstructure:"login_email"`
+	// POST /auth/device, per client IP.
+	Device RateLimit `mapstructure:"device"`
+	// POST /auth/device/token, per client IP.
+	DeviceToken RateLimit `mapstructure:"device_token"`
+	// POST /auth/tokens/refresh, per client IP.
+	Refresh RateLimit `mapstructure:"refresh"`
+	// GET /auth/oidc/{provider}/login, per client IP.
+	OIDCLogin RateLimit `mapstructure:"oidc_login"`
+}
+
+// RateLimit is one bucket: Burst requests at once, then one every Every.
+type RateLimit struct {
+	Burst int           `mapstructure:"burst"`
+	Every time.Duration `mapstructure:"every"`
+}
+
+// defaultRateLimits are auth.rate_limits unless set: loose enough that a person or a CLI never meets them, tight enough to make guessing slow.
+var defaultRateLimits = map[string]RateLimit{
+	"login_ip":     {Burst: 10, Every: time.Minute},
+	"login_email":  {Burst: 5, Every: 2 * time.Minute},
+	"device":       {Burst: 5, Every: time.Minute},
+	"device_token": {Burst: 30, Every: 2 * time.Second},
+	"refresh":      {Burst: 30, Every: 10 * time.Second},
+	"oidc_login":   {Burst: 10, Every: 30 * time.Second},
+}
+
+// DefaultRateLimitKeys is auth.rate_limits.max_keys unless set.
+const DefaultRateLimitKeys = 10000
 
 // OIDCProvider is one OpenID Connect provider to offer at sign-in; its endpoints come from the issuer's discovery document.
 // The json tags let TAIGA_AUTH_OIDC hold the list as JSON.
@@ -145,6 +186,12 @@ func Load(filename string) (*Config, error) {
 	v.SetDefault("file_repo.prefix_length", 2)
 
 	v.SetDefault("auth.password_login", true)
+	v.SetDefault("auth.rate_limits.enabled", true)
+	v.SetDefault("auth.rate_limits.max_keys", DefaultRateLimitKeys)
+	for name, l := range defaultRateLimits {
+		v.SetDefault("auth.rate_limits."+name+".burst", l.Burst)
+		v.SetDefault("auth.rate_limits."+name+".every", l.Every.String())
+	}
 
 	// Environment variable support
 	v.SetEnvPrefix("TAIGA")
@@ -179,6 +226,10 @@ func Load(filename string) (*Config, error) {
 	}
 
 	if _, err := clientip.New(config.App.TrustedProxies); err != nil {
+		return nil, err
+	}
+
+	if err := config.Auth.RateLimits.validate(); err != nil {
 		return nil, err
 	}
 
@@ -267,4 +318,32 @@ func bindEnvs(v *viper.Viper, t reflect.Type, prefix string) {
 		}
 		_ = v.BindEnv(key)
 	}
+}
+
+// Limits names each limit as its config key does, which is also its metrics label.
+func (c *RateLimitsConfig) Limits() map[string]RateLimit {
+	return map[string]RateLimit{
+		"login_ip":     c.LoginIP,
+		"login_email":  c.LoginEmail,
+		"device":       c.Device,
+		"device_token": c.DeviceToken,
+		"refresh":      c.Refresh,
+		"oidc_login":   c.OIDCLogin,
+	}
+}
+
+// validate refuses a limit that would turn every request away or none, rather than guess what was meant.
+func (c *RateLimitsConfig) validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if c.MaxKeys < 1 {
+		return fmt.Errorf("auth.rate_limits.max_keys must be at least 1; got %d", c.MaxKeys)
+	}
+	for name, l := range c.Limits() {
+		if l.Burst < 1 || l.Every <= 0 {
+			return fmt.Errorf("auth.rate_limits.%s needs a burst of at least 1 and a positive interval; got burst %d, every %s", name, l.Burst, l.Every)
+		}
+	}
+	return nil
 }

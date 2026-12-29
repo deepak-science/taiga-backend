@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -465,4 +466,39 @@ func TestOIDCProvidersFromEnvJSON(t *testing.T) {
 	t.Setenv("TAIGA_AUTH_OIDC", `not json`)
 	_, err = config.Load("config")
 	assert.ErrorContains(t, err, "JSON list of providers")
+}
+
+// The sign-in rate limits are on with safe defaults; each can be set from env, and a limit that would refuse everything stops the boot.
+func TestRateLimits(t *testing.T) {
+	clearEnvVars(t)
+	t.Chdir(t.TempDir())
+
+	cfg, err := config.Load("config")
+	require.NoError(t, err)
+	rl := cfg.Auth.RateLimits
+	assert.True(t, rl.Enabled, "on unless turned off")
+	assert.Equal(t, config.DefaultRateLimitKeys, rl.MaxKeys)
+	assert.Equal(t, config.RateLimit{Burst: 10, Every: time.Minute}, rl.LoginIP)
+	assert.Equal(t, config.RateLimit{Burst: 5, Every: 2 * time.Minute}, rl.LoginEmail)
+	for name, l := range rl.Limits() {
+		assert.Positive(t, l.Burst, name)
+		assert.Positive(t, l.Every, name)
+	}
+
+	t.Setenv("TAIGA_AUTH_RATE_LIMITS_LOGIN_EMAIL_BURST", "3")
+	t.Setenv("TAIGA_AUTH_RATE_LIMITS_LOGIN_EMAIL_EVERY", "10m")
+	t.Setenv("TAIGA_AUTH_RATE_LIMITS_MAX_KEYS", "500")
+	cfg, err = config.Load("config")
+	require.NoError(t, err)
+	assert.Equal(t, config.RateLimit{Burst: 3, Every: 10 * time.Minute}, cfg.Auth.RateLimits.LoginEmail)
+	assert.Equal(t, 500, cfg.Auth.RateLimits.MaxKeys)
+
+	t.Setenv("TAIGA_AUTH_RATE_LIMITS_LOGIN_EMAIL_BURST", "0")
+	_, err = config.Load("config")
+	assert.ErrorContains(t, err, "auth.rate_limits.login_email")
+
+	t.Setenv("TAIGA_AUTH_RATE_LIMITS_ENABLED", "false")
+	cfg, err = config.Load("config")
+	require.NoError(t, err, "a limit turned off isn't checked")
+	assert.False(t, cfg.Auth.RateLimits.Enabled)
 }

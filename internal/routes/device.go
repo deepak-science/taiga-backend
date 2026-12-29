@@ -18,9 +18,9 @@ import (
 
 // mountDeviceSignIn adds the endpoints a CLI calls with no token yet.
 func mountDeviceSignIn(router chi.Router, m models.Model, tok tokens.Toker, o options) {
-	router.Post("/device", startDevice(m, o))
-	router.Post("/device/token", pollDevice(m, tok))
-	router.Post("/tokens/refresh", refreshToken(m, tok))
+	router.With(limitByIP(o.limits.Device)).Post("/device", startDevice(m, o))
+	router.With(limitByIP(o.limits.DeviceToken)).Post("/device/token", pollDevice(m, tok))
+	router.With(limitByIP(o.limits.Refresh)).Post("/tokens/refresh", refreshToken(m, tok))
 	router.Post("/tokens/revoke", revokeToken(m))
 }
 

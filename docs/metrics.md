@@ -30,6 +30,8 @@ Go's runtime (`go_*`) and the process (`process_*`) come with the client library
 | `taiga_source_token_refreshes_total` | counter | `kind`, `outcome` | Every request for new tokens, before a sync and during one: `refreshed` or `failed` |
 | `taiga_source_tool_available` | gauge | `kind`, `tool` | Whether the last sync's `tools/list` had each of the three tools taiga calls (`querySportRecords`, `queryActivityFitFileDownloadUrls`, `queryActivitySummary`): 1 or 0. Only those three are ever labelled; absent until a sync has run since the process started |
 | `taiga_outbound_request_duration_seconds` | histogram | `destination`, `outcome` | Calls taiga makes elsewhere, timed to the response headers: `destination` is `coros`, `open-meteo` or `oidc:<provider name>`; `outcome` is `2xx`…`5xx`, or `error` when there was no response |
+| `taiga_rate_limited_total` | counter | `limit` | Sign-in requests turned away with a 429 (`docs/rate-limits.md`): `limit` is `login_ip`, `login_email`, `device`, `device_token`, `refresh` or `oidc_login`. Absent until a limit has turned one away |
+| `taiga_rate_limit_keys` | gauge | `limit` | Buckets each limit holds after its last request, at most `auth.rate_limits.max_keys`; idle ones are dropped as requests come |
 | `taiga_filerepo_operation_duration_seconds` | histogram | `backend`, `op`, `outcome` | File repo `store`, `exists` and `fetch` (timed to opening the file), `ok` or `error`, on `local` or `s3` |
 | `taiga_db_connections` | gauge | `state` | The pool's `in_use` and `idle` connections |
 | `taiga_db_connections_max` | gauge | | The pool's limit |
@@ -57,6 +59,9 @@ absent(taiga_source_tool_available)
 
 # The busiest user is close to COROS's daily limit.
 max(taiga_source_daily_files_used / taiga_source_daily_files_limit) > 0.9
+
+# Someone is guessing at sign-in: the backend's limits are turning requests away.
+sum by (limit) (increase(taiga_rate_limited_total[15m])) > 20
 
 # The database couldn't be read at the scrape.
 taiga_state_up == 0

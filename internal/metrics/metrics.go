@@ -72,6 +72,18 @@ var (
 		Buckets:   prometheus.DefBuckets,
 	}, []string{"destination", "outcome"})
 
+	rateLimited = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace,
+		Name:      "rate_limited_total",
+		Help:      "Requests turned away with a 429 by a sign-in rate limit, by limit (login_ip, login_email, device, device_token, refresh, oidc_login).",
+	}, []string{"limit"})
+
+	rateLimitKeys = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Name:      "rate_limit_keys",
+		Help:      "Buckets each sign-in rate limit holds, at most auth.rate_limits.max_keys.",
+	}, []string{"limit"})
+
 	fileRepo = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: namespace,
 		Name:      "filerepo_operation_duration_seconds",
@@ -87,7 +99,7 @@ func init() {
 	Registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, sourceTools, outbound, fileRepo,
+		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, sourceTools, outbound, fileRepo, rateLimited, rateLimitKeys,
 		state,
 	)
 }
@@ -129,6 +141,16 @@ func method(m string) string {
 		return m
 	}
 	return "other"
+}
+
+// RateLimited counts a request a sign-in rate limit turned away; limit is its name, one of a fixed handful.
+func RateLimited(limit string) {
+	rateLimited.WithLabelValues(limit).Inc()
+}
+
+// RateLimitKeys is how many buckets the named limit holds now.
+func RateLimitKeys(limit string, n int) {
+	rateLimitKeys.WithLabelValues(limit).Set(float64(n))
 }
 
 // Job records one job run; outcome is done, retried or dead.

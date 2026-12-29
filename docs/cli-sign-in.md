@@ -41,6 +41,8 @@ The shape is OAuth's device authorization grant (RFC 8628) with taiga as the aut
    | `expired_token` | Ten minutes passed. Start again. |
    | `invalid_grant` | Not a device code taiga knows: never issued, or already used. |
 
+   Polling far faster than `interval`, from one address across every device code, gets `429` with `Retry-After` instead (`docs/rate-limits.md`); wait that many seconds. `POST /auth/device`, `POST /auth/tokens/refresh` and password sign-in have limits of their own, answered the same way.
+
 3. The user opens the link, signs in if they aren't, and sees the code and the client's name (`GET /auth/device/{user_code}`). Approving is `POST /auth/device/approve` with `{"user_code": "WDJB-MJHT"}`, denying `POST /auth/device/deny`; both need the user's token. The code is taken in either case, with or without the dash.
 
 4. The next poll answers `200`:
