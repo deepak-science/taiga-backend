@@ -121,12 +121,15 @@ func TestDeviceSignIn(t *testing.T) {
 	status, body = cli.postJSON("/auth/device/token", fmt.Sprintf(`{"device_code":%q}`, start.DeviceCode))
 	assert.Equal(t, "invalid_grant", oauthErrorOf(t, status, body), "a device code is good for one grant")
 
+	current := granted.RefreshToken
 	t.Run("refresh", func(t *testing.T) {
 		status, body := cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, granted.RefreshToken))
 		require.Equal(t, http.StatusOK, status, string(body))
 		var fresh cliTokens
 		require.NoError(t, json.Unmarshal(body, &fresh))
-		assert.Empty(t, fresh.RefreshToken, "the refresh token stays the one it was")
+		require.NotEmpty(t, fresh.RefreshToken, "every refresh rotates the refresh token")
+		assert.NotEqual(t, granted.RefreshToken, fresh.RefreshToken)
+		current = fresh.RefreshToken
 		again := &apiClient{t: t, srv: srv, token: fresh.Token}
 		status, _ = again.get("/workouts")
 		assert.Equal(t, http.StatusOK, status)
@@ -146,7 +149,7 @@ func TestDeviceSignIn(t *testing.T) {
 	t.Run("revoking from the account page", func(t *testing.T) {
 		status, _ := alice.delete(fmt.Sprintf("/auth/sessions/%d", sessions[0].ID))
 		require.Equal(t, http.StatusNoContent, status)
-		status, body := cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, granted.RefreshToken))
+		status, body := cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, current))
 		assert.Equal(t, "invalid_grant", oauthErrorOf(t, status, body))
 	})
 }

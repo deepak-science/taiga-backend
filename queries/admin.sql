@@ -72,6 +72,7 @@ SELECT
       cli_sessions
     WHERE
       cli_sessions.user_id = users.id
+      AND cli_sessions.kind = 'cli'
   ) AS cli_sessions
 FROM
   users

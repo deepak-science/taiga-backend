@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -32,6 +33,7 @@ func mountDeviceApproval(router chi.Router, m models.Model) {
 	router.Get("/sessions", getSessions(m))
 	router.Post("/sessions", postSession(m))
 	router.Delete("/sessions/{sessionid}", deleteSession(m))
+	router.Delete("/session", signOut(m))
 }
 
 // decodeSmall reads a small JSON body; these endpoints take a field or two.
@@ -131,7 +133,7 @@ func pollDevice(m models.Model, tok tokens.Toker) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		token, err := tok.EncodeUser(&tokens.UserToken{ID: grant.User.ID, Email: grant.User.Email})
+		token, err := tok.EncodeUser(&tokens.UserToken{ID: grant.User.ID, Email: grant.User.Email, SessionID: grant.SessionID})
 		if err != nil {
 			serverError(w, err)
 			return
@@ -161,13 +163,13 @@ func refreshToken(m models.Model, tok tokens.Toker) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email, ReadOnly: user.ReadOnly})
+		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email, SessionID: user.SessionID, ReadOnly: user.ReadOnly})
 		if err != nil {
 			serverError(w, err)
 			return
 		}
 		noteSeen(r.Context(), m, user.ID)
-		writeSecretJSON(w, cliTokens{Token: token, ExpiresIn: int(tokens.Lifetime.Seconds())})
+		writeSecretJSON(w, cliTokens{Token: token, RefreshToken: user.RefreshToken, ExpiresIn: int(tokens.Lifetime.Seconds())})
 	}
 }
 
@@ -310,6 +312,31 @@ func deleteSession(m models.Model) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			serverError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// browserToken signs a browser in: a session of its own, so the token has a sid that signing out or an admin can revoke.
+func browserToken(ctx context.Context, m models.Model, tok tokens.Toker, userID int32, email string) (string, error) {
+	sid, err := m.StartBrowserSession(ctx, userID, time.Now())
+	if err != nil {
+		return "", err
+	}
+	return tok.EncodeUser(&tokens.UserToken{ID: userID, Email: email, SessionID: sid})
+}
+
+// signOut ends the session the request's token belongs to, so that token stops working at once; a browser's sign-out button.
+func signOut(m models.Model) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userToken, err := tokens.UserTokenFromContext(r.Context())
+		if err != nil {
+			unauthorizedHandler(w, r)
+			return
+		}
+		if err := m.RevokeCLISession(r.Context(), userToken.SessionID, userToken); err != nil && !models.IsNotFound(err) {
 			serverError(w, err)
 			return
 		}

@@ -37,8 +37,7 @@ func newAPI(t *testing.T) (*httptest.Server, models.Model, tokens.Toker) {
 func newUserClient(t *testing.T, srv *httptest.Server, m models.Model, toker tokens.Toker, email string) *apiClient {
 	resp, err := m.CreateUser(t.Context(), &models.CreateUserRequest{Email: email, DisplayName: email, Password: "password123"})
 	require.NoError(t, err)
-	token, err := toker.EncodeUser(&tokens.UserToken{ID: resp.Id, Email: email})
-	require.NoError(t, err)
+	token := testsupport.SignIn(t, m, toker, resp.Id, email)
 	return &apiClient{t: t, srv: srv, token: token}
 }
 

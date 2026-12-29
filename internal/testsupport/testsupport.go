@@ -222,3 +222,17 @@ func writePEM(t *testing.T, path, blockType string, der []byte) {
 		t.Fatalf("writing %s: %v", path, err)
 	}
 }
+
+// SignIn is a token for the user as a browser's sign-in gets it: a session of its own, so the token check lets it through.
+func SignIn(t *testing.T, m models.Model, toker tokens.Toker, userID int32, email string) string {
+	t.Helper()
+	sid, err := m.StartBrowserSession(t.Context(), userID, time.Now())
+	if err != nil {
+		t.Fatalf("starting a session: %v", err)
+	}
+	token, err := toker.EncodeUser(&tokens.UserToken{ID: userID, Email: email, SessionID: sid})
+	if err != nil {
+		t.Fatalf("signing a token: %v", err)
+	}
+	return token
+}

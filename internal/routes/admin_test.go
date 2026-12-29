@@ -75,8 +75,7 @@ func TestConfiguredAdminsNeedAVerifiedEmail(t *testing.T) {
 	dave := newUserClient(t, srv, m, toker, "dave@example.com")
 	resp, err := m.CreateUser(t.Context(), &models.CreateUserRequest{Email: "carol@example.com", DisplayName: "Carol", Password: "password123", EmailVerified: true})
 	require.NoError(t, err)
-	token, err := toker.EncodeUser(&tokens.UserToken{ID: resp.Id, Email: resp.Email})
-	require.NoError(t, err)
+	token := testsupport.SignIn(t, m, toker, resp.Id, resp.Email)
 	carol := &apiClient{t: t, srv: srv, token: token}
 
 	assert.True(t, me(t, carol))
@@ -178,7 +177,14 @@ func TestAdminAccounts(t *testing.T) {
 
 		status, body = root.delete(fmt.Sprintf("/admin/accounts/%d/sessions", a.ID))
 		require.Equal(t, http.StatusOK, status, string(body))
-		assert.JSONEq(t, `{"ended":1}`, string(body))
+		// The CLI session and alice's browser sign-in.
+		var ended struct{ Ended int64 }
+		require.NoError(t, json.Unmarshal(body, &ended))
+		assert.Positive(t, ended.Ended)
+		status, _ = (&apiClient{t: t, srv: srv, token: grant.Token}).get("/workouts")
+		assert.Equal(t, http.StatusUnauthorized, status, "the CLI's access token stops at once")
+		status, _ = alice.get("/workouts")
+		assert.Equal(t, http.StatusUnauthorized, status, "and so do her browsers'")
 		status, body = cli.postJSON("/auth/tokens/refresh", fmt.Sprintf(`{"refresh_token":%q}`, grant.RefreshToken))
 		assert.Equal(t, "invalid_grant", oauthErrorOf(t, status, body))
 

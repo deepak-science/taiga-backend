@@ -274,6 +274,7 @@ func TestEveryRouteKeepsUsersApart(t *testing.T) {
 		"GET /auth/oidc/{provider}/callback": "public; the signed flow cookie and the provider's ID token are the credentials",
 		"POST /auth/identities/{provider}":   "starts linking a provider to the caller's own account; takes a provider name, no id",
 		"POST /auth/sessions":                "makes the caller's own token; takes no id",
+		"DELETE /auth/session":               "ends the session the caller's own token belongs to; takes no id",
 
 		"GET /sources/{source}/callback": "no token; the encrypted flow cookie names the account",
 		"POST /sources/{source}":         "starts connecting the caller's own account; takes a kind, no id",

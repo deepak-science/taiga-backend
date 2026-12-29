@@ -1,10 +1,12 @@
 package tokens_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,61 +24,142 @@ import (
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 )
 
-// What a toker in the "test" environment issues and expects.
+// What a toker with no tokens.issuer, tokens.audience or auth.public_base_url issues and expects.
 const (
-	testIssuer   = "taiga-test"
-	testAudience = "taiga-test-users"
+	testIssuer   = "taiga"
+	testAudience = "taiga"
+	testSession  = 3
 )
 
-func TestIssuerAndAudience(t *testing.T) {
-	assert.Equal(t, testIssuer, tokens.Issuer("test"))
-	assert.Equal(t, testAudience, tokens.Audience("test"))
-	assert.Equal(t, "taiga-app", tokens.Issuer(""))
-	assert.Equal(t, "taiga-users", tokens.Audience(""))
+// sessions is a tokens.SessionChecker over a fixed set: session id to whether it's read-only.
+type sessions map[int32]bool
+
+func (s sessions) CheckSession(_ context.Context, sid, userID int32) (bool, error) {
+	readOnly, ok := s[sid]
+	if !ok || userID != 7 {
+		return false, tokens.ErrSessionEnded
+	}
+	return readOnly, nil
 }
 
-// Tokens from before M4's rename carry trygo-<environment>: each is turned away with a 401, never let through or a 500.
-func TestOldPrefixTokensAreTurnedAway(t *testing.T) {
-	toker := newToker(t, "test", testKey)
-	with := func(iss, aud string) string {
+// live has alice's one session, as goodClaims and alice() name it.
+var live = sessions{testSession: false}
+
+func alice() *tokens.UserToken {
+	return &tokens.UserToken{ID: 7, Email: "alice@example.com", SessionID: testSession}
+}
+
+func noContent(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }
+
+func callWith(handler http.Handler, method, token string) int {
+	req := httptest.NewRequest(method, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	return w.Code
+}
+
+func TestIssuerAndAudienceFromConfig(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg      config.Config
+		iss, aud string
+	}{
+		"defaults":        {config.Config{}, "taiga", "taiga"},
+		"public base url": {config.Config{Auth: config.AuthConfig{PublicBaseURL: "https://taiga.example.com/"}}, "https://taiga.example.com", "taiga"},
+		"set": {config.Config{Auth: config.AuthConfig{PublicBaseURL: "https://taiga.example.com"}, Tokens: config.TokensConfig{Issuer: "me", Audience: "them"}},
+			"me", "them"},
+		// The environment no longer goes into either.
+		"environment": {config.Config{App: config.AppConfig{Environment: "production"}}, "taiga", "taiga"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.Tokens.PrivateKeyPath, cfg.Tokens.PublicKeyPath = writeKeys(t, testKey).PrivateKeyPath, writeKeys(t, testKey).PublicKeyPath
+			toker, err := tokens.New(cfg)
+			require.NoError(t, err)
+			issued, err := toker.EncodeUser(alice())
+			require.NoError(t, err)
+			claims := jwt.MapClaims{}
+			_, _, err = jwt.NewParser().ParseUnverified(issued, claims)
+			require.NoError(t, err)
+			assert.Equal(t, tc.iss, claims["iss"])
+			assert.Equal(t, []any{tc.aud}, claims["aud"])
+			assert.Equal(t, float64(testSession), claims["sid"])
+		})
+	}
+}
+
+// Tokens from before item 8 carry taiga-<environment> (or, before M4, trygo-<environment>) and no sid: each is turned away with a 401, never let through or a 500.
+func TestOldTokensAreTurnedAway(t *testing.T) {
+	toker := newToker(t, testKey)
+	with := func(iss, aud string, sid bool) string {
 		claims := goodClaims()
 		claims["iss"], claims["aud"] = iss, []string{aud}
+		if !sid {
+			delete(claims, "sid")
+		}
 		return sign(t, jwt.SigningMethodPS256, testKey, claims)
 	}
-	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	call := func(token string) int {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, req)
-		return w.Code
-	}
+	handler := toker.Authenticator(live)(http.HandlerFunc(noContent))
 
 	for name, token := range map[string]string{
-		"old issuer and audience": with("trygo-test", "trygo-test-users"),
-		"old issuer":              with("trygo-test", testAudience),
-		"old audience":            with(testIssuer, "trygo-test-users"),
+		"M4's issuer and audience":      with("taiga-test", "taiga-test-users", false),
+		"M4's names with a sid":         with("taiga-test", "taiga-test-users", true),
+		"before M4":                     with("trygo-test", "trygo-test-users", false),
+		"today's names but with no sid": with(testIssuer, testAudience, false),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := toker.DecodeTokenString(token)
-			require.ErrorIs(t, err, jwt.ErrTokenInvalidClaims)
-			assert.Equal(t, http.StatusUnauthorized, call(token))
+			require.Error(t, err)
+			assert.Equal(t, http.StatusUnauthorized, callWith(handler, http.MethodGet, token))
 		})
 	}
 
-	t.Run("new prefix", func(t *testing.T) {
-		assert.Equal(t, http.StatusNoContent, call(with("taiga-test", "taiga-test-users")))
-		issued, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	t.Run("a new token", func(t *testing.T) {
+		assert.Equal(t, http.StatusNoContent, callWith(handler, http.MethodGet, with(testIssuer, testAudience, true)))
+		issued, err := toker.EncodeUser(alice())
 		require.NoError(t, err)
-		claims := jwt.MapClaims{}
-		_, _, err = jwt.NewParser().ParseUnverified(issued, claims)
-		require.NoError(t, err)
-		assert.Equal(t, "taiga-test", claims["iss"])
-		assert.Equal(t, []any{"taiga-test-users"}, claims["aud"])
-		assert.Equal(t, http.StatusNoContent, call(issued))
+		assert.Equal(t, http.StatusNoContent, callWith(handler, http.MethodGet, issued))
 	})
+}
+
+func TestEncodeNeedsASession(t *testing.T) {
+	_, err := newToker(t, testKey).EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	assert.Error(t, err)
+}
+
+func TestSessionIsChecked(t *testing.T) {
+	toker := newToker(t, testKey)
+	other, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com", SessionID: 4})
+	require.NoError(t, err)
+	mine, err := toker.EncodeUser(alice())
+	require.NoError(t, err)
+	handler := toker.Authenticator(live)(http.HandlerFunc(noContent))
+
+	assert.Equal(t, http.StatusNoContent, callWith(handler, http.MethodGet, mine))
+	assert.Equal(t, http.StatusUnauthorized, callWith(handler, http.MethodGet, other), "a session that's gone")
+
+	t.Run("someone else's session", func(t *testing.T) {
+		bob, err := toker.EncodeUser(&tokens.UserToken{ID: 8, Email: "bob@example.com", SessionID: testSession})
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnauthorized, callWith(handler, http.MethodGet, bob))
+	})
+
+	t.Run("a session read-only in the database", func(t *testing.T) {
+		readOnly := toker.Authenticator(sessions{testSession: true})(http.HandlerFunc(noContent))
+		assert.Equal(t, http.StatusNoContent, callWith(readOnly, http.MethodGet, mine))
+		assert.Equal(t, http.StatusForbidden, callWith(readOnly, http.MethodPost, mine))
+	})
+
+	t.Run("a lookup that fails", func(t *testing.T) {
+		broken := toker.Authenticator(failing{})(http.HandlerFunc(noContent))
+		assert.Equal(t, http.StatusInternalServerError, callWith(broken, http.MethodGet, mine))
+	})
+}
+
+type failing struct{}
+
+func (failing) CheckSession(context.Context, int32, int32) (bool, error) {
+	return false, errors.New("database is down")
 }
 
 // One keypair for the package: generating RSA keys is the slow part.
@@ -99,9 +182,15 @@ func writeKeys(t *testing.T, key *rsa.PrivateKey) config.TokensConfig {
 	return cfg
 }
 
-func newToker(t *testing.T, environment string, key *rsa.PrivateKey) tokens.Toker {
+func newToker(t *testing.T, key *rsa.PrivateKey) tokens.Toker {
 	t.Helper()
-	toker, err := tokens.New(config.Config{App: config.AppConfig{Environment: environment}, Tokens: writeKeys(t, key)})
+	return newTokerAt(t, "", key)
+}
+
+// newTokerAt is a toker for the deployment at that public base URL, which is its issuer.
+func newTokerAt(t *testing.T, publicBaseURL string, key *rsa.PrivateKey) tokens.Toker {
+	t.Helper()
+	toker, err := tokens.New(config.Config{Auth: config.AuthConfig{PublicBaseURL: publicBaseURL}, Tokens: writeKeys(t, key)})
 	require.NoError(t, err)
 	return toker
 }
@@ -112,6 +201,7 @@ func goodClaims() jwt.MapClaims {
 	return jwt.MapClaims{
 		"email": "alice@example.com",
 		"id":    7,
+		"sid":   testSession,
 		"iss":   testIssuer,
 		"aud":   []string{testAudience},
 		"iat":   now.Unix(),
@@ -128,14 +218,14 @@ func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims)
 }
 
 func TestRoundTrip(t *testing.T) {
-	toker := newToker(t, "test", testKey)
+	toker := newToker(t, testKey)
 
-	signed, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	signed, err := toker.EncodeUser(alice())
 	require.NoError(t, err)
 
 	user, err := toker.DecodeTokenString(signed)
 	require.NoError(t, err)
-	assert.Equal(t, &tokens.UserToken{ID: 7, Email: "alice@example.com"}, user)
+	assert.Equal(t, alice(), user)
 
 	parsed, _, err := jwt.NewParser().ParseUnverified(signed, jwt.MapClaims{})
 	require.NoError(t, err)
@@ -146,14 +236,14 @@ func TestRoundTrip(t *testing.T) {
 
 func TestForgedClaimsDecode(t *testing.T) {
 	// The forging helper has to make tokens the toker takes, or the rejections below prove nothing.
-	toker := newToker(t, "test", testKey)
+	toker := newToker(t, testKey)
 	user, err := toker.DecodeTokenString(sign(t, jwt.SigningMethodPS256, testKey, goodClaims()))
 	require.NoError(t, err)
 	assert.Equal(t, int32(7), user.ID)
 }
 
 func TestDecodeRejects(t *testing.T) {
-	toker := newToker(t, "test", testKey)
+	toker := newToker(t, testKey)
 	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	with := func(change func(jwt.MapClaims)) jwt.MapClaims {
@@ -176,6 +266,7 @@ func TestDecodeRejects(t *testing.T) {
 		"another issuer":                sign(t, jwt.SigningMethodPS256, testKey, with(func(c jwt.MapClaims) { c["iss"] = "someone-else" })),
 		"another audience":              sign(t, jwt.SigningMethodPS256, testKey, with(func(c jwt.MapClaims) { c["aud"] = []string{"someone-else"} })),
 		"no email":                      sign(t, jwt.SigningMethodPS256, testKey, with(func(c jwt.MapClaims) { delete(c, "email") })),
+		"no session":                    sign(t, jwt.SigningMethodPS256, testKey, with(func(c jwt.MapClaims) { delete(c, "sid") })),
 	} {
 		t.Run(name, func(t *testing.T) {
 			user, err := toker.DecodeTokenString(token)
@@ -186,11 +277,11 @@ func TestDecodeRejects(t *testing.T) {
 }
 
 func TestTokensDoNotCrossEnvironments(t *testing.T) {
-	// Same key, as when one keypair is reused: the issuer and audience are what keep a staging token out of production.
-	staging := newToker(t, "staging", testKey)
-	production := newToker(t, "production", testKey)
+	// Same key, as when one keypair is reused: the issuer, from auth.public_base_url, is what keeps a staging token out of production.
+	staging := newTokerAt(t, "https://taiga-dev.example.com", testKey)
+	production := newTokerAt(t, "https://taiga.example.com", testKey)
 
-	signed, err := staging.EncodeUser(&tokens.UserToken{ID: 1, Email: "alice@example.com"})
+	signed, err := staging.EncodeUser(alice())
 	require.NoError(t, err)
 
 	_, err = staging.DecodeTokenString(signed)
@@ -218,12 +309,12 @@ func TestNewNeedsBothKeys(t *testing.T) {
 }
 
 func TestAuthenticator(t *testing.T) {
-	toker := newToker(t, "test", testKey)
-	signed, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	toker := newToker(t, testKey)
+	signed, err := toker.EncodeUser(alice())
 	require.NoError(t, err)
 
 	var seen *tokens.UserToken
-	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := toker.Authenticator(live)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, err := tokens.UserTokenFromContext(r.Context())
 		require.NoError(t, err)
 		seen = user
@@ -254,7 +345,7 @@ func TestAuthenticator(t *testing.T) {
 
 			assert.Equal(t, tc.status, w.Code)
 			if tc.status == http.StatusNoContent {
-				assert.Equal(t, &tokens.UserToken{ID: 7, Email: "alice@example.com"}, seen)
+				assert.Equal(t, alice(), seen)
 			} else {
 				assert.Nil(t, seen, "the handler behind the middleware never ran")
 			}
@@ -269,11 +360,11 @@ func TestUserTokenFromContextWithoutOne(t *testing.T) {
 
 func TestRequestLogsLeaveOutTheEmailAndClaims(t *testing.T) {
 	logs := testsupport.CaptureLogs(t)
-	toker := newToker(t, "test", testKey)
-	signed, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	toker := newToker(t, testKey)
+	signed, err := toker.EncodeUser(alice())
 	require.NoError(t, err)
 
-	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := toker.Authenticator(live)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, err := tokens.UserTokenFromContext(r.Context())
 		require.NoError(t, err)
 		w.WriteHeader(http.StatusNoContent)
@@ -296,16 +387,16 @@ func TestRequestLogsLeaveOutTheEmailAndClaims(t *testing.T) {
 }
 
 func TestReadOnlyTokenOnlyReads(t *testing.T) {
-	toker := newToker(t, "test", testKey)
-	readOnly, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com", ReadOnly: true})
+	toker := newToker(t, testKey)
+	readOnly, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com", SessionID: testSession, ReadOnly: true})
 	require.NoError(t, err)
 	decoded, err := toker.DecodeTokenString(readOnly)
 	require.NoError(t, err)
 	assert.True(t, decoded.ReadOnly)
-	plain, err := toker.EncodeUser(&tokens.UserToken{ID: 7, Email: "alice@example.com"})
+	plain, err := toker.EncodeUser(alice())
 	require.NoError(t, err)
 
-	handler := toker.Authenticator(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := toker.Authenticator(live)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {

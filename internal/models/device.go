@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -84,10 +85,14 @@ type CLIToken struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// RefreshedSession is who a refresh token is for, and whether the access tokens it buys may only read.
+// RefreshedSession is who a refresh token is for, whether the access tokens it buys may only read, and the refresh token to use next time.
 type RefreshedSession struct {
 	*UserNoPassword
-	ReadOnly bool
+	// SessionID is the session, for the access token's sid.
+	SessionID int32
+	ReadOnly  bool
+	// RefreshToken is the session's next refresh token: the one presented is spent.
+	RefreshToken string
 }
 
 func cliSession(r *db.CliSession) CLISession {
@@ -96,7 +101,9 @@ func cliSession(r *db.CliSession) CLISession {
 
 // CLIGrant is an approved sign-in: who it's for, and the refresh token that keeps the CLI signed in.
 type CLIGrant struct {
-	User         *UserNoPassword
+	User *UserNoPassword
+	// SessionID is the new session, for the access token's sid.
+	SessionID    int32
 	RefreshToken string
 }
 
@@ -282,13 +289,14 @@ func (m *storeModel) ExchangeDeviceCode(ctx context.Context, deviceCode string, 
 		if err != nil {
 			return err
 		}
-		if _, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
+		session, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
 			UserID: user.ID, Name: row.ClientName, TokenHash: hashSecret(refresh),
-			CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)),
-		}); err != nil {
+			CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)), Kind: sessionCLI,
+		})
+		if err != nil {
 			return err
 		}
-		grant = &CLIGrant{User: &UserNoPassword{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName}, RefreshToken: refresh}
+		grant = &CLIGrant{User: &UserNoPassword{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName}, SessionID: session.ID, RefreshToken: refresh}
 		return nil
 	})
 	if err != nil {
@@ -297,28 +305,129 @@ func (m *storeModel) ExchangeDeviceCode(ctx context.Context, deviceCode string, 
 	return grant, answer
 }
 
-// RefreshCLISession checks a refresh token and says whose it is, starting the session's idle clock again; ErrInvalidGrant if it's unknown, revoked or lapsed.
+// Session kinds (cli_sessions.kind): a CLI or account-page token, refreshed; or one browser sign-in, never refreshed.
+const (
+	sessionCLI     = "cli"
+	sessionBrowser = "browser"
+)
+
+// RefreshCLISession checks a refresh token and says whose it is, rotating it: the answer carries the session's next refresh token, and this one is spent.
+// It starts the session's idle clock again. ErrInvalidGrant if the token is unknown, revoked or lapsed, and also if it was already spent:
+// then whoever presents it holds a copy (or lost the answer that rotated it), so the whole session ends, whichever of the two is the thief (OAuth 2.0 Security BCP, refresh token rotation).
 func (m *storeModel) RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*RefreshedSession, error) {
 	var user *RefreshedSession
+	// What to answer when there's no new token; kept apart from the transaction's error so that ending a session for reuse still commits.
+	var answer error
+	oldHash := hashSecret(refreshToken)
 	err := m.store.InTx(ctx, func(q db.Querier) error {
-		session, err := q.GetCliSessionByHash(ctx, hashSecret(refreshToken))
-		if IsNotFound(err) || (err == nil && !session.ExpiresAt.Time.After(now)) {
-			return ErrInvalidGrant
+		session, err := q.GetCliSessionByHash(ctx, oldHash)
+		if IsNotFound(err) {
+			answer = ErrInvalidGrant
+			return m.endReusedSession(ctx, q, oldHash)
 		}
 		if err != nil {
+			return err
+		}
+		if session.Kind != sessionCLI || !session.ExpiresAt.Time.After(now) {
+			answer = ErrInvalidGrant
+			return nil
+		}
+		next, err := secret()
+		if err != nil {
+			return err
+		}
+		rotated, err := q.RotateCliSession(ctx, &db.RotateCliSessionParams{
+			ID: session.ID, OldHash: oldHash, NewHash: hashSecret(next), Now: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)),
+		})
+		if err != nil {
+			return err
+		}
+		if rotated == 0 {
+			// Another refresh with the same token got there first: this one is the second use.
+			answer = ErrInvalidGrant
+			slog.Warn("a refresh token was used twice at once; ending its session", "user_id", session.UserID, "session_id", session.ID)
+			return q.DeleteCliSessionByID(ctx, session.ID)
+		}
+		if err := q.CreateRotatedCliToken(ctx, &db.CreateRotatedCliTokenParams{TokenHash: oldHash, SessionID: session.ID, RotatedAt: timestamptz(now)}); err != nil {
 			return err
 		}
 		row, err := q.GetUser(ctx, session.UserID)
 		if err != nil {
 			return err
 		}
-		user = &RefreshedSession{UserNoPassword: &UserNoPassword{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName}, ReadOnly: session.ReadOnly}
-		return q.TouchCliSession(ctx, &db.TouchCliSessionParams{ID: session.ID, LastUsedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL))})
+		user = &RefreshedSession{
+			UserNoPassword: &UserNoPassword{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName},
+			SessionID:      session.ID, ReadOnly: session.ReadOnly, RefreshToken: next,
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	if answer != nil {
+		return nil, answer
+	}
 	return user, nil
+}
+
+// endReusedSession ends the session a spent refresh token belonged to, if it was one; an unknown token is just unknown.
+func (m *storeModel) endReusedSession(ctx context.Context, q db.Querier, tokenHash string) error {
+	old, err := q.GetRotatedCliToken(ctx, tokenHash)
+	if IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	session, err := q.GetLiveSession(ctx, old.SessionID)
+	if IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	slog.Warn("a spent refresh token was used again; ending its session", "user_id", session.UserID, "session_id", old.SessionID)
+	return q.DeleteCliSessionByID(ctx, old.SessionID)
+}
+
+// StartBrowserSession records a browser's sign-in, so its token has a sid that can be revoked.
+// It has no refresh token: token_hash is of a secret nobody is given, and the row lasts as long as the token.
+func (m *storeModel) StartBrowserSession(ctx context.Context, userID int32, now time.Time) (int32, error) {
+	unused, err := secret()
+	if err != nil {
+		return 0, err
+	}
+	q, err := m.store.GetQuerier()
+	if err != nil {
+		return 0, err
+	}
+	row, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
+		UserID: userID, Name: sessionBrowser, TokenHash: hashSecret(unused),
+		CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(tokens.Lifetime)), Kind: sessionBrowser,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// CheckSession is the token check: one lookup by primary key, on every authenticated request, so a revoked session's tokens stop at once.
+func (m *storeModel) CheckSession(ctx context.Context, sid, userID int32) (bool, error) {
+	q, err := m.store.GetQuerier()
+	if err != nil {
+		return false, err
+	}
+	row, err := q.GetLiveSession(ctx, sid)
+	if IsNotFound(err) {
+		return false, tokens.ErrSessionEnded
+	}
+	if err != nil {
+		return false, err
+	}
+	if row.UserID != userID || !row.ExpiresAt.Time.After(time.Now()) {
+		return false, tokens.ErrSessionEnded
+	}
+	return row.ReadOnly, nil
 }
 
 // RevokeCLISessionByToken is the CLI signing itself out; an unknown token is already signed out.
@@ -364,7 +473,7 @@ func (m *storeModel) CreateCLIToken(ctx context.Context, name string, readOnly b
 	}
 	row, err := q.CreateCliSession(ctx, &db.CreateCliSessionParams{
 		UserID: userToken.ID, Name: name, TokenHash: hashSecret(refresh),
-		CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)), ReadOnly: readOnly,
+		CreatedAt: timestamptz(now), ExpiresAt: timestamptz(now.Add(CLISessionTTL)), ReadOnly: readOnly, Kind: sessionCLI,
 	})
 	if err != nil {
 		return nil, err
@@ -372,7 +481,7 @@ func (m *storeModel) CreateCLIToken(ctx context.Context, name string, readOnly b
 	return &CLIToken{CLISession: cliSession(row), RefreshToken: refresh}, nil
 }
 
-// RevokeCLISession ends one of the user's sessions; its CLI keeps working until its current access token runs out.
+// RevokeCLISession ends one of the user's sessions; its tokens stop working at once (CheckSession).
 func (m *storeModel) RevokeCLISession(ctx context.Context, id int32, userToken *tokens.UserToken) error {
 	q, err := m.store.GetQuerier()
 	if err != nil {
@@ -385,7 +494,7 @@ func (m *storeModel) RevokeCLISession(ctx context.Context, id int32, userToken *
 	return err
 }
 
-// PruneCLIAuth deletes sign-ins that ran out unapproved and sessions that lapsed unused.
+// PruneCLIAuth deletes sign-ins that ran out unapproved, sessions that lapsed unused (browser ones once their token has run out), and spent refresh tokens no longer worth keeping.
 func (m *storeModel) PruneCLIAuth(ctx context.Context, now time.Time) error {
 	q, err := m.store.GetQuerier()
 	if err != nil {
@@ -394,5 +503,8 @@ func (m *storeModel) PruneCLIAuth(ctx context.Context, now time.Time) error {
 	if err := q.DeleteExpiredDeviceAuthorizations(ctx, timestamptz(now)); err != nil {
 		return err
 	}
-	return q.DeleteLapsedCliSessions(ctx, timestamptz(now))
+	if err := q.DeleteLapsedCliSessions(ctx, timestamptz(now)); err != nil {
+		return err
+	}
+	return q.DeleteStaleRotatedCliTokens(ctx, timestamptz(now.Add(-CLISessionTTL)))
 }

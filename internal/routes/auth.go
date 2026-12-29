@@ -37,7 +37,7 @@ func newAuthRouter(m models.Model, tok tokens.Toker, o options) http.Handler {
 	router.With(limitByIP(o.limits.OIDCLogin)).Get("/oidc/{provider}/login", oidcLogin(o.oidc))
 	router.Get("/oidc/{provider}/callback", oidcCallback(m, tok, o.oidc))
 	router.Group(func(r chi.Router) {
-		r.Use(tok.Authenticator)
+		r.Use(tok.Authenticator(m))
 		r.Get("/me", getMe(m, o.admins))
 		r.Get("/identities", getIdentities(m, o))
 		r.Post("/identities/{provider}", linkIdentity(o.oidc))
@@ -142,7 +142,7 @@ func oidcCallback(m models.Model, tok tokens.Toker, reg *oidc.Registry) http.Han
 			back("login/callback", url.Values{"error": {signInMessage(p, err)}})
 			return
 		}
-		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email})
+		token, err := browserToken(r.Context(), m, tok, user.ID, user.Email)
 		if err != nil {
 			back("login/callback", url.Values{"error": {signInMessage(p, err)}})
 			return
@@ -330,12 +330,7 @@ func createTokenFunc(m models.Model, tok tokens.Toker, byEmail *ratelimit.Limite
 			serverError(w, err)
 			return
 		}
-		w.Header().Add("Content-Type", "application/json")
-		userToken := &tokens.UserToken{
-			ID:    user.ID,
-			Email: user.Email,
-		}
-		token, err := tok.EncodeUser(userToken)
+		token, err := browserToken(ctx, m, tok, user.ID, user.Email)
 		if err != nil {
 			log.Printf("Failed to encode user: %v", err)
 			serverError(w, err)
@@ -344,6 +339,7 @@ func createTokenFunc(m models.Model, tok tokens.Toker, byEmail *ratelimit.Limite
 
 		noteSeen(ctx, m, user.ID)
 		log.Printf("Issued token for user %d", user.ID)
+		w.Header().Add("Content-Type", "application/json")
 
 		response := &createdToken{Token: token}
 		if err := json.NewEncoder(w).Encode(response); err != nil {

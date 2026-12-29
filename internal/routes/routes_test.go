@@ -51,7 +51,11 @@ func (m *mockToker) DecodeTokenString(tokenString string) (*tokens.UserToken, er
 	}, nil
 }
 
-func (m *mockToker) Authenticator(next http.Handler) http.Handler {
+func (m *mockToker) Authenticator(tokens.SessionChecker) func(http.Handler) http.Handler {
+	return m.pass
+}
+
+func (m *mockToker) pass(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r)
 	})

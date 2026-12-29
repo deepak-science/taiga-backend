@@ -59,7 +59,11 @@ The shape is OAuth's device authorization grant (RFC 8628) with taiga as the aut
    curl -X POST https://taiga.example.com/api/auth/tokens/refresh -d '{"refresh_token":"…"}'
    ```
 
-   `200` with `{"token": "…", "expires_in": 7200}`, or `400` `invalid_grant` once the session is revoked or has lapsed, which means signing in again. The refresh token stays the same for the life of the session.
+   `200` with `{"token": "…", "refresh_token": "…", "expires_in": 7200}`, or `400` `invalid_grant` once the session is revoked or has lapsed, which means signing in again.
+
+   **Every refresh rotates the refresh token**: the answer carries the next one, and the one sent is spent. Save the new one before using the token, and replace the old one in the same write (`taco` keeps it in `credentials.json`). A spent refresh token sent again is taken as a copy in someone else's hands: the answer is `invalid_grant`, and the whole session ends with it, the newest refresh token and every access token it bought included (refresh token rotation, OAuth 2.0 Security BCP §4.14). That is the same `400` whoever sent it, so the CLI with the real token finds out at its next refresh and signs in again.
+
+   It means two processes sharing one session must not refresh at once with the same token: the second ends the session. A CLI that runs more than one at a time takes a lock around the refresh and re-reads the saved token inside it. A refresh whose answer never arrived (the network dropped it after the server rotated) ends the session the same way when it's retried with the old token.
 
 ## A token from the account page
 
@@ -86,19 +90,38 @@ curl -X POST https://taiga.example.com/api/auth/sessions -H "Authorization: Bear
 Each approved sign-in is a session, named after the client; a token from the account page is one too, named as asked.
 
 - `GET /auth/sessions` lists the user's: `{id, name, created_at, last_used_at, expires_at, read_only}`.
-- `DELETE /auth/sessions/{id}` revokes one. Its CLI keeps working until the token it holds runs out, at most two hours, and can't get another.
+- `DELETE /auth/sessions/{id}` revokes one. Its access token stops working at once: every token carries its session as a `sid` claim, and every request checks that the session is still there (one lookup by primary key, not cached). Its refresh token is refused from then on too.
 - `POST /auth/tokens/revoke` with `{"refresh_token": "…"}` is the CLI signing itself out; `204` whether or not the token was still good.
+- `DELETE /auth/session`, with the token, ends the session that token belongs to: a browser's sign-out, or a CLI's with only its access token at hand. `204`.
+- A browser's sign-in (a password or a provider) is a session too, of kind `browser`, so signing out, an admin's `DELETE /admin/accounts/{id}/sessions` and, once it's built, disabling an account (ROADMAP M20 item 9) stop its token at once. It has no refresh token and lasts as long as its one access token, two hours; it isn't listed by `GET /auth/sessions`, which shows only CLI sessions and account-page tokens.
 - A session lapses after 90 days without a refresh; each refresh starts the 90 days again.
 
 ## What's kept, and what isn't
 
-- The device code and the refresh token are stored only as SHA-256 hashes; the CLI holds the only copies. The user code is stored as it is: it's short-lived and worth nothing without a signed-in user to approve it.
+- The device code and the refresh token are stored only as SHA-256 hashes; the CLI holds the only copies. A refresh token rotated away from is kept as a hash too (`cli_session_rotated_tokens`), to tell its reuse from a token never issued, until its session ends or 90 days have passed. The user code is stored as it is: it's short-lived and worth nothing without a signed-in user to approve it.
 - A sign-in nobody approves is deleted when it runs out. About a hundred may be waiting at once (`429` past that), since asking for one takes no credentials; requests arriving together can run a few over.
 - Approving a code signs that CLI in as you. Only approve a sign-in you started, on a terminal showing the same code: the link someone sends you is theirs, not yours.
 
+## Deploying revocable tokens (signs every browser out once)
+
+**The deploy that brings in the `sid` claim signs every browser out once.** Since then every access token names its session (`sid`), and a token without one is turned away with a `401`, as an expired one is. The same deploy takes the tokens' issuer and audience from config instead of `app.environment`:
+
+| | Before | Now |
+|---|---|---|
+| Issuer (`iss`) | `taiga-<environment>` | `tokens.issuer`, else `auth.public_base_url` (trailing `/` dropped), else `taiga` |
+| Audience (`aud`) | `taiga-<environment>-users` | `tokens.audience`, else `taiga` |
+
+Env: `TAIGA_TOKENS_ISSUER`, `TAIGA_TOKENS_AUDIENCE`. Two deployments sharing a keypair should differ in one of them; with `auth.public_base_url` set (OIDC needs it anyway) they do by default. Changing either later signs everyone out again.
+
+What happens to the tokens already out:
+
+- **Browsers**: each access token in `localStorage` gets a `401` on its next call, and the user has to sign in again. Nothing is lost but the sign-in.
+- **CLI sessions and account-page tokens survive.** Refresh tokens are random strings checked against `cli_sessions`, not JWTs, and their rows are kept. A client that refreshes on a `401` carries on with a token that has a `sid`; one that refreshes only near expiry fails its calls for at most the two hours its old token had left. From the first refresh on, its refresh token rotates (step 5), so a client that doesn't save the new refresh token is signed out at its second refresh: that's the change `taco` has to make (ROADMAP M20 item 15).
+- **Update `taco` first.** A client that keeps sending its first refresh token, as `taco` did before it saved the rotated one, has its session ended at its second refresh. `taco` with rotation still works against a backend without it (an answer with no `refresh_token` keeps the old one), so release it before this deploys.
+- Nothing needs running: migration 000031 adds the session kind and the rotated-token table, and the deploy does the rest.
+
 ## Deploying the token rename
 
-Access tokens were issued as `trygo-<environment>` (issuer) and `trygo-<environment>-users` (audience) until M4 renamed them to `taiga-…`.
-The first deploy with the rename turns every access token already out away with a `401`, as it would an expired one: each browser signs in once more.
-Refresh tokens are random strings, not JWTs, so CLI sessions and account-page tokens survive it: a client that refreshes on a `401` carries on, and one that only refreshes near expiry fails its calls for at most the two hours its token had left.
-Nothing needs running: deploy, then sign in again.
+Access tokens were issued as `trygo-<environment>` (issuer) and `trygo-<environment>-users` (audience) until M4 renamed them to `taiga-…`; since M20 item 8 the names come from config (above).
+The first deploy with the rename turned every access token already out away with a `401`, as it would an expired one: each browser signed in once more.
+Refresh tokens are random strings, not JWTs, so CLI sessions and account-page tokens survived it: a client that refreshes on a `401` carried on, and one that only refreshes near expiry failed its calls for at most the two hours its token had left.
