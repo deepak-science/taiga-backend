@@ -26,6 +26,7 @@ type options struct {
 	admins           models.Admins
 	deployment       Deployment
 	maxUploadBytes   int64
+	limits           SignInLimits
 }
 
 // WithMaxUploadBytes caps a POST /activity_files body; config.DefaultMaxUploadBytes unless set, and config.Load holds app.max_upload_bytes within the import's per-file limit.

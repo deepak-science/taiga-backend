@@ -594,6 +594,14 @@ The files are the source of truth, and the rest of a workout (summary, segments,
 
 - [x] **A backup before every deploy** (proxmox-homelab#296, 2026-12-23): the homelab backs up with the outgoing image before each deploy, so the archive is of the version before the new image migrates anything. Rolling back means the old image plus that archive, even if the migration's `down` loses data.
 
+## M20 — Public exposure
+
+The design is docs/public-exposure-design.md; the milestone's open items are in ROADMAP.md, which keeps their numbers.
+
+### Phase 1 — before a public name
+
+- [x] 7. **Rate limits on sign-in** (backend, M; 2026-12-29). In-memory token buckets (`internal/ratelimit`, `docs/rate-limits.md`) on `POST /auth/tokens` per client IP and per email (a SHA-256 of it lowercased, never logged), and per client IP on `POST /auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and `GET /auth/oidc/{provider}/login`. Past one the answer is `429` with `Retry-After` in whole seconds, before the handler runs any bcrypt or query. The IP is `clientip.FromRequest` (item 6), so until the homelab sets `TAIGA_APP_TRUSTED_PROXIES` every client shares the proxy's bucket. Configurable under `auth.rate_limits` (on by default; a burst and an interval each, and `max_keys`, 10,000, per limit); idle buckets are dropped once they'd have refilled and the least recently used goes past `max_keys`. `taiga_rate_limited_total{limit}` and `taiga_rate_limit_keys{limit}` in `docs/metrics.md`.
+
 ## Later
 
 - **Faster CI.** Backend runs took 12–14½ minutes (November 2026): the flake check, a second build of the binary, the image publish and a binary-cache upload of everything. Now a branch run takes about 2 minutes with the dependency cache restored (3¼ when the dependencies changed), plus a minute to publish on master.

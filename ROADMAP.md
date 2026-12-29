@@ -153,10 +153,9 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 
 ### Phase 1 — before a public name
 
-- [ ] 6. **The client's real IP** (backend + homelab, M; before 7, 10). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
+- [ ] 6. **The client's real IP** (backend + homelab, M; before 10; the homelab half is what lets the sign-in limits, item 7, tell clients apart). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
   - [x] Backend: `app.trusted_proxies` and `internal/clientip`, the request log's `client_ip=`; `clientip.FromRequest` for 7 and 10.
   - [ ] Homelab (proxmox-homelab): Traefik's entrypoint trust (none on `public`, cloudflared's only on `web`) and `TAIGA_APP_TRUSTED_PROXIES` set to the pod network.
-- [ ] 7. **Rate limits on sign-in** (backend, M; after 6). Token buckets on `POST /auth/tokens` (per IP and per email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login, answering 429 with `Retry-After`.
 - [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
 - [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.
 - [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
@@ -166,9 +165,9 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 ### Phase 2 — the cutover
 
 - [ ] 13. **The public route** (homelab, M; after 1–12). A public IngressRoute on `web` behind the Cloudflare Tunnel (path B) excluding `/api/admin` and `/api/import` (Cloudflare's free plan caps bodies at 100MB; import stays on the internal name), with Traefik `rateLimit`, `inFlightReq` and body-size middlewares; the DNS record; the authentik client's redirect URI and `TAIGA_AUTH_PUBLIC_BASE_URL` moved to the new name.
-- [ ] 14. **Alerts for a public service** (homelab, S–M; with 13). 5xx rate, failed sign-in bursts, edge 429s, restarts and OOMKills, and the blackbox probe that the internal names and `/api/admin` stay unreachable from outside.
-- [ ] 15. **`taco` on the public name** (taco, S; after 7, 13). `taco init <public name>`; honour `Retry-After` on a 429; say so when the server signed it out (item 8).
-- [ ] 16. **The frontend on a 429** (frontend, S; after 7). Say to wait, not "failed".
+- [ ] 14. **Alerts for a public service** (homelab, S–M; with 13). 5xx rate, failed sign-in bursts (`taiga_rate_limited_total`, `docs/metrics.md`), edge 429s, restarts and OOMKills, and the blackbox probe that the internal names and `/api/admin` stay unreachable from outside.
+- [ ] 15. **`taco` on the public name** (taco, S; after 13). `taco init <public name>`; honour `Retry-After` on the sign-in endpoints' 429 (`docs/rate-limits.md`); say so when the server signed it out (item 8).
+- [ ] 16. **The frontend on a 429** (frontend, S). Say to wait, not "failed": the sign-in endpoints' 429 carries `Retry-After` (`docs/rate-limits.md`).
 
 ### Phase 3 — after
 

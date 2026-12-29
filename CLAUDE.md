@@ -35,7 +35,11 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
 
 - **internal/clientip**: The address a request came from (`docs/public-exposure-design.md`)
   - The peer's, unless `app.trusted_proxies` lists it; then the rightmost `X-Forwarded-For` entry it doesn't list (the peer again if every hop is trusted or an entry won't parse). `X-Real-IP` is never read
-  - `Resolver.Middleware` runs first in the server and puts it in the context; `clientip.FromRequest` is what the request log's `client_ip=` and later rate limits and the audit trail read
+  - `Resolver.Middleware` runs first in the server and puts it in the context; `clientip.FromRequest` is what the request log's `client_ip=`, the sign-in rate limits and later the audit trail read
+
+- **internal/ratelimit**: In-memory token buckets for the sign-in endpoints (`docs/rate-limits.md`)
+  - `Limiter.Allow(key)` per client IP (or hashed email); idle buckets dropped, at most `auth.rate_limits.max_keys`, least recently used out first
+  - `routes.SignInLimits` puts them on `POST /auth/tokens` (IP and email), `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login: `429` with `Retry-After`, counted in `taiga_rate_limited_total`
 
 - **internal/store**: Database abstraction layer
   - PostgreSQL and SQLite implementations
@@ -286,6 +290,15 @@ auth:
   public_base_url: "https://taiga.example.com"  # the frontend's origin; needed for OIDC
   # api_base_url defaults to public_base_url + "/api"; provider callbacks are {api_base_url}/auth/oidc/{name}/callback
   admins: []                       # emails whose accounts are admins once verified, beside cmd/admin's (docs/admin.md); env TAIGA_AUTH_ADMINS, comma-separated
+  rate_limits:                     # token buckets on sign-in, per client IP (login also per email); 429 with Retry-After past them (docs/rate-limits.md)
+    enabled: true                  # env TAIGA_AUTH_RATE_LIMITS_ENABLED; each below as TAIGA_AUTH_RATE_LIMITS_LOGIN_IP_BURST, ..._EVERY
+    max_keys: 10000                # buckets kept per limit; idle ones are dropped, then the least recently used
+    login_ip: {burst: 10, every: 1m}      # POST /auth/tokens
+    login_email: {burst: 5, every: 2m}    # POST /auth/tokens, whatever the IP
+    device: {burst: 5, every: 1m}         # POST /auth/device
+    device_token: {burst: 30, every: 2s}  # POST /auth/device/token
+    refresh: {burst: 30, every: 10s}      # POST /auth/tokens/refresh
+    oidc_login: {burst: 10, every: 30s}   # GET /auth/oidc/{provider}/login
   oidc:                            # see docs/oidc.md; from env, TAIGA_AUTH_OIDC holds this list as JSON
     - name: authentik
       display_name: "authentik"
@@ -334,8 +347,8 @@ sources:
 - `GET /health` - Health check with database connectivity status
 - `POST /auth/register` - User registration; `403` when `auth.registration` is closed (env `TAIGA_AUTH_REGISTRATION=open|closed`, default open in development and closed otherwise) or `auth.password_login` is off
 - `GET /auth/providers` - What the login page should offer: `{password_login, registration_open, device_login, providers: [{name, display_name}]}` (`device_login` says a CLI can sign in through `POST /auth/device`)
-- `POST /auth/tokens` - User login with `{email, password}` (returns a JWT token); `403` when `auth.password_login` is off
-- `GET /auth/oidc/{provider}/login` - Redirect to the provider to sign in
+- `POST /auth/tokens` - User login with `{email, password}` (returns a JWT token); `403` when `auth.password_login` is off; `429` with `Retry-After` past the client IP's or the email's rate limit (`docs/rate-limits.md`), as on `/auth/device`, `/auth/device/token`, `/auth/tokens/refresh` and the OIDC login
+- `GET /auth/oidc/{provider}/login` - Redirect to the provider to sign in; `429` past the client IP's rate limit
 - `GET /auth/oidc/{provider}/callback` - Where the provider sends the browser back; verifies the ID token, finds the account by (issuer, subject), links or creates one as the provider allows, and redirects to the frontend's `#/login/callback?token=…` (or `?error=…`), or to `#/account?linked=…` after linking
 
 ### Linked sign-ins (requires JWT token)
@@ -344,9 +357,9 @@ sources:
 - `DELETE /auth/identities/{id}` - Unlink; `409` when it's the user's only way to sign in
 
 ### Signing in from a CLI (`docs/cli-sign-in.md`)
-- `POST /auth/device` - A CLI asks to sign in, optionally `{"client_name": "laptop"}`: `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}`; `429` when about a hundred are already waiting
-- `POST /auth/device/token` - The CLI polls with `{"device_code": "..."}`: `{token, refresh_token, expires_in}` once approved, until then `400` with `{"error": ...}`, one of `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`
-- `POST /auth/tokens/refresh` - `{"refresh_token": "..."}` buys a new `{token, expires_in}`; `400` `invalid_grant` once the session is revoked or lapsed
+- `POST /auth/device` - A CLI asks to sign in, optionally `{"client_name": "laptop"}`: `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}`; `429` when about a hundred are already waiting, or with `Retry-After` past the client IP's rate limit (`docs/rate-limits.md`)
+- `POST /auth/device/token` - The CLI polls with `{"device_code": "..."}`: `{token, refresh_token, expires_in}` once approved, until then `400` with `{"error": ...}`, one of `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`; `429` with `Retry-After` past the client IP's rate limit, across every code
+- `POST /auth/tokens/refresh` - `{"refresh_token": "..."}` buys a new `{token, expires_in}`; `400` `invalid_grant` once the session is revoked or lapsed; `429` with `Retry-After` past the client IP's rate limit
 - `POST /auth/tokens/revoke` - `{"refresh_token": "..."}` ends that session; `204` either way
 - `GET /auth/device/{user_code}` (requires JWT token) - The sign-in waiting on that code, `{user_code, client_name, created_at, expires_at}`; `404` once decided or run out
 - `POST /auth/device/approve`, `POST /auth/device/deny` (requires JWT token) - `{"user_code": "WDJB-MJHT"}` signs the waiting CLI in as the user, or turns it away; `204`, `404` once decided or run out

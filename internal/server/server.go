@@ -21,6 +21,7 @@ import (
 	"gitea.deepak.science/deepak/taiga/internal/metrics"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/oidc"
+	"gitea.deepak.science/deepak/taiga/internal/ratelimit"
 	"gitea.deepak.science/deepak/taiga/internal/routes"
 	"gitea.deepak.science/deepak/taiga/internal/sources"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
@@ -118,6 +119,7 @@ func New(cfg *config.Config, opts ...Option) (*Server, error) {
 		routes.WithMaxUploadBytes(cfg.App.MaxUploadBytes),
 		routes.WithOIDC(providers),
 		routes.WithSources(sourceManager),
+		routes.WithSignInLimits(signInLimits(cfg.Auth.RateLimits)),
 		routes.WithAdmins(models.NewAdmins(cfg.Auth.Admins)),
 		routes.WithDeployment(routes.Deployment{Build: so.build, Weather: cfg.Weather.Provider, Metrics: cfg.App.MetricsPort != ""}),
 	)
@@ -274,4 +276,25 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// signInLimits makes auth.rate_limits' buckets, each named as its config key; none when they're turned off.
+func signInLimits(c config.RateLimitsConfig) routes.SignInLimits {
+	if !c.Enabled {
+		log.Printf("Sign-in rate limits: off")
+		return routes.SignInLimits{}
+	}
+	limiters := map[string]*ratelimit.Limiter{}
+	for name, l := range c.Limits() {
+		limiters[name] = ratelimit.New(name, ratelimit.Limit{Burst: l.Burst, Every: l.Every}, c.MaxKeys)
+	}
+	log.Printf("Sign-in rate limits: on, at most %d keys each", c.MaxKeys)
+	return routes.SignInLimits{
+		LoginIP:     limiters["login_ip"],
+		LoginEmail:  limiters["login_email"],
+		Device:      limiters["device"],
+		DeviceToken: limiters["device_token"],
+		Refresh:     limiters["refresh"],
+		OIDCLogin:   limiters["oidc_login"],
+	}
 }
