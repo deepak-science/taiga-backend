@@ -481,7 +481,7 @@ func (m *storeModel) CreateCLIToken(ctx context.Context, name string, readOnly b
 	return &CLIToken{CLISession: cliSession(row), RefreshToken: refresh}, nil
 }
 
-// RevokeCLISession ends one of the user's sessions; its CLI keeps working until its current access token runs out.
+// RevokeCLISession ends one of the user's sessions; its tokens stop working at once (CheckSession).
 func (m *storeModel) RevokeCLISession(ctx context.Context, id int32, userToken *tokens.UserToken) error {
 	q, err := m.store.GetQuerier()
 	if err != nil {

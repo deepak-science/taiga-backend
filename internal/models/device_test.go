@@ -2,13 +2,18 @@ package models_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"gitea.deepak.science/deepak/taiga/internal/db"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/testsupport"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
@@ -280,4 +285,122 @@ func TestBrowserSessions(t *testing.T) {
 	assert.Equal(t, int64(1), ended)
 	_, err = m.CheckSession(ctx, sid, alice.ID)
 	assert.ErrorIs(t, err, tokens.ErrSessionEnded)
+}
+
+// sessionOf is the id of the user's one CLI session.
+func sessionOf(t *testing.T, m models.Model, user *tokens.UserToken) int32 {
+	t.Helper()
+	sessions, err := m.CLISessions(context.Background(), user)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	return sessions[0].ID
+}
+
+// Two refreshes racing with one token: one wins, and the other's use of it, the second, ends the session.
+// SQLite runs them one at a time, so the loser finds the token spent; PostgreSQL lets them overlap, and the loser's rotation matches no row.
+func TestRefreshesRacingWithOneTokenEndTheSession(t *testing.T) {
+	ctx := context.Background()
+	m := testsupport.NewModel(t)
+	alice := createUser(t, m, "alice@example.com")
+	refresh := signInCLI(t, m, alice, deviceDay)
+	sid := sessionOf(t, m, alice)
+	other := signInCLI(t, m, createUser(t, m, "bob@example.com"), deviceDay)
+
+	const racers = 8
+	var (
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+		results = make([]*models.RefreshedSession, racers)
+		errs    = make([]error, racers)
+	)
+	for i := range racers {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = m.RefreshCLISession(ctx, refresh, deviceDay.Add(time.Hour))
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	var won *models.RefreshedSession
+	for i, err := range errs {
+		if err == nil {
+			assert.Nil(t, won, "only one refresh may win")
+			won = results[i]
+			continue
+		}
+		assert.True(t, errors.Is(err, models.ErrInvalidGrant), "racer %d: %v", i, err)
+	}
+	require.NotNil(t, won, "one refresh wins")
+
+	_, err := m.CheckSession(ctx, sid, alice.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded, "the losers ended the session")
+	_, err = m.RefreshCLISession(ctx, won.RefreshToken, deviceDay.Add(2*time.Hour))
+	assert.ErrorIs(t, err, models.ErrInvalidGrant, "the winner's new token went with it")
+	_, err = m.RefreshCLISession(ctx, other, deviceDay.Add(2*time.Hour))
+	assert.NoError(t, err, "another user's session is untouched")
+}
+
+// spentKept says whether a spent refresh token's hash is still kept.
+func spentKept(t *testing.T, q interface {
+	GetRotatedCliToken(context.Context, string) (*db.CliSessionRotatedToken, error)
+}, refresh string) bool {
+	t.Helper()
+	sum := sha256.Sum256([]byte(refresh))
+	_, err := q.GetRotatedCliToken(context.Background(), hex.EncodeToString(sum[:]))
+	if models.IsNotFound(err) {
+		return false
+	}
+	require.NoError(t, err)
+	return true
+}
+
+func TestPruningSpentRefreshTokens(t *testing.T) {
+	ctx := context.Background()
+	s := testsupport.NewStore(t)
+	m := models.NewFromStore(s)
+	q, err := s.GetQuerier()
+	require.NoError(t, err)
+
+	t.Run("a session that's gone takes its spent tokens", func(t *testing.T) {
+		alice := createUser(t, m, "alice@example.com")
+		spent := signInCLI(t, m, alice, deviceDay)
+		_, err := m.RefreshCLISession(ctx, spent, deviceDay.Add(time.Hour))
+		require.NoError(t, err)
+		require.True(t, spentKept(t, q, spent))
+
+		require.NoError(t, m.RevokeCLISession(ctx, sessionOf(t, m, alice), alice))
+		require.NoError(t, m.PruneCLIAuth(ctx, deviceDay.Add(2*time.Hour)))
+		assert.False(t, spentKept(t, q, spent), "SQLite has no cascade, so pruning is what drops it")
+	})
+
+	t.Run("spent tokens are kept for the session's lifetime, then dropped", func(t *testing.T) {
+		bob := createUser(t, m, "bob@example.com")
+		old := signInCLI(t, m, bob, deviceDay)
+		first, err := m.RefreshCLISession(ctx, old, deviceDay)
+		require.NoError(t, err)
+		young := first.RefreshToken
+		second, err := m.RefreshCLISession(ctx, young, deviceDay.Add(24*time.Hour))
+		require.NoError(t, err)
+
+		// The session is still live (its last refresh was a day later), but old was spent a whole lifetime ago.
+		require.NoError(t, m.PruneCLIAuth(ctx, deviceDay.Add(models.CLISessionTTL)))
+		assert.False(t, spentKept(t, q, old))
+		assert.True(t, spentKept(t, q, young))
+		sid := sessionOf(t, m, bob)
+
+		// A pruned token is only unknown now: it ends nothing.
+		_, err = m.RefreshCLISession(ctx, old, deviceDay.Add(models.CLISessionTTL))
+		assert.ErrorIs(t, err, models.ErrInvalidGrant)
+		_, err = m.CheckSession(ctx, sid, bob.ID)
+		require.NoError(t, err, "the session outlives the pruned token's reuse")
+
+		// A kept one still ends its session when it's used again.
+		_, err = m.RefreshCLISession(ctx, young, deviceDay.Add(models.CLISessionTTL))
+		assert.ErrorIs(t, err, models.ErrInvalidGrant)
+		_, err = m.CheckSession(ctx, sid, bob.ID)
+		assert.ErrorIs(t, err, tokens.ErrSessionEnded)
+		_, err = m.RefreshCLISession(ctx, second.RefreshToken, deviceDay.Add(models.CLISessionTTL))
+		assert.ErrorIs(t, err, models.ErrInvalidGrant)
+	})
 }
