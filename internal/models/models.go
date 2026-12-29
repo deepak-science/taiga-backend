@@ -57,8 +57,13 @@ type Model interface {
 	DenyDevice(ctx context.Context, userCode string, now time.Time) error
 	// ExchangeDeviceCode returns ErrAuthorizationPending, ErrSlowDown, ErrExpiredToken, ErrAccessDenied or ErrInvalidGrant until there's a grant.
 	ExchangeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*CLIGrant, error)
-	// A CLI session's refresh token buys new access tokens until it's revoked or lapses unused; ErrInvalidGrant after that.
+	// A CLI session's refresh token buys a new access token and a new refresh token, until the session is revoked or lapses unused; ErrInvalidGrant after that.
+	// A refresh token used a second time ends its session (ErrInvalidGrant), since one of the two using it has a copy.
 	RefreshCLISession(ctx context.Context, refreshToken string, now time.Time) (*RefreshedSession, error)
+	// StartBrowserSession is the session a browser's sign-in gets, for its one access token's sid; it lasts tokens.Lifetime.
+	StartBrowserSession(ctx context.Context, userID int32, now time.Time) (int32, error)
+	// CheckSession is the token check's question on every request (tokens.SessionChecker).
+	CheckSession(ctx context.Context, sid, userID int32) (readOnly bool, err error)
 	// CreateCLIToken makes a named session straight from the account page, for a cron job with no one to approve a code; ErrTokenName for a bad name.
 	CreateCLIToken(ctx context.Context, name string, readOnly bool, now time.Time, userToken *tokens.UserToken) (*CLIToken, error)
 	RevokeCLISessionByToken(ctx context.Context, refreshToken string) error

@@ -152,7 +152,7 @@ func (m *storeModel) AdminAccounts(ctx context.Context, admins Admins) ([]*Admin
 	return out, err
 }
 
-// EndSessions revokes every CLI session the account has; a browser's token can't be taken back and runs out within tokens.Lifetime.
+// EndSessions ends every session the account has, browser sign-ins included; the token check stops their tokens at once.
 func (m *storeModel) EndSessions(ctx context.Context, userID int32) (int64, error) {
 	q, err := m.store.GetQuerier()
 	if err != nil {

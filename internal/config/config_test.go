@@ -188,6 +188,8 @@ func TestEnvironmentVariablesReachKeysWithoutDefaults(t *testing.T) {
 	t.Setenv("TAIGA_DB_MIGRATION_PATH", "/migrations")
 	t.Setenv("TAIGA_TOKENS_PRIVATE_KEY_PATH", "/jwt/private.pem")
 	t.Setenv("TAIGA_TOKENS_PUBLIC_KEY_PATH", "/jwt/public.pem")
+	t.Setenv("TAIGA_TOKENS_ISSUER", "https://taiga.example.com")
+	t.Setenv("TAIGA_TOKENS_AUDIENCE", "taiga-api")
 	t.Setenv("TAIGA_FILE_REPO_S3_BUCKET", "bucket")
 	t.Setenv("TAIGA_WEATHER_PROVIDER", "open-meteo")
 	t.Chdir(t.TempDir())
@@ -198,6 +200,8 @@ func TestEnvironmentVariablesReachKeysWithoutDefaults(t *testing.T) {
 	assert.Equal(t, "/migrations", cfg.Db.MigrationPath)
 	assert.Equal(t, "/jwt/private.pem", cfg.Tokens.PrivateKeyPath)
 	assert.Equal(t, "/jwt/public.pem", cfg.Tokens.PublicKeyPath)
+	assert.Equal(t, "https://taiga.example.com", cfg.TokenIssuer())
+	assert.Equal(t, "taiga-api", cfg.TokenAudience())
 	assert.Equal(t, "bucket", cfg.FileRepo.S3Bucket)
 	assert.Equal(t, "open-meteo", cfg.Weather.Provider)
 }

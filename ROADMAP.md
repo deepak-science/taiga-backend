@@ -156,8 +156,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 6. **The client's real IP** (backend + homelab, M; before 10; the homelab half is what lets the sign-in limits, item 7, tell clients apart). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
   - [x] Backend: `app.trusted_proxies` and `internal/clientip`, the request log's `client_ip=`; `clientip.FromRequest` for 7 and 10.
   - [ ] Homelab (proxmox-homelab): Traefik's entrypoint trust (none on `public`, cloudflared's only on `web`) and `TAIGA_APP_TRUSTED_PROXIES` set to the pod network.
-- [ ] 8. **Revocable tokens** (backend, M). A `sid` claim checked against `cli_sessions`; refresh tokens rotated on every use, with reuse revoking the session; issuer and audience from config, not `taiga-<environment>` (M4 did the rename). Signs everyone out once.
-- [ ] 9. **Disabling an account** (backend + frontend, M; after 8). M18's item: an admin flag the token check reads, and a button on `#/admin`.
+- [ ] 9. **Disabling an account** (backend + frontend, M). M18's item: an admin flag the token check reads, and a button on `#/admin`. Item 8 (archived) put a session lookup in the token check (`models.CheckSession`), so the flag can join it there.
 - [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
 - [ ] 11. **Security headers** (frontend, S–M). CSP, HSTS, nosniff, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `server_tokens off` in nginx; `Cache-Control: no-store` on `/api/`. Checked in a browser with the map and graphs.
 - [x] 12. **A backup before every deploy** (homelab, M). Done: proxmox-homelab#296 (2026-12-23), ticked out of M19 into `docs/roadmap-archive.md` (68ea06e).
@@ -166,7 +165,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 
 - [ ] 13. **The public route** (homelab, M; after 1–12). A public IngressRoute on `web` behind the Cloudflare Tunnel (path B) excluding `/api/admin` and `/api/import` (Cloudflare's free plan caps bodies at 100MB; import stays on the internal name), with Traefik `rateLimit`, `inFlightReq` and body-size middlewares; the DNS record; the authentik client's redirect URI and `TAIGA_AUTH_PUBLIC_BASE_URL` moved to the new name.
 - [ ] 14. **Alerts for a public service** (homelab, S–M; with 13). 5xx rate, failed sign-in bursts (`taiga_rate_limited_total`, `docs/metrics.md`), edge 429s, restarts and OOMKills, and the blackbox probe that the internal names and `/api/admin` stay unreachable from outside.
-- [ ] 15. **`taco` on the public name** (taco, S; after 13). `taco init <public name>`; honour `Retry-After` on the sign-in endpoints' 429 (`docs/rate-limits.md`); say so when the server signed it out (item 8).
+- [ ] 15. **`taco` on the public name** (taco, S; after 13). `taco init <public name>`; honour `Retry-After` on the sign-in endpoints' 429 (`docs/rate-limits.md`); **before the backend's item 8 deploys**, save the rotated refresh token on every refresh and serialise refreshes across processes (a spent one ends the session; queued as a taiga-cliclient task), and say so when the server signed it out (item 8, archived; `docs/cli-sign-in.md`).
 - [ ] 16. **The frontend on a 429** (frontend, S). Say to wait, not "failed": the sign-in endpoints' 429 carries `Retry-After` (`docs/rate-limits.md`).
 
 ### Phase 3 — after
@@ -174,7 +173,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 17. **Quotas** (backend, M). Files and bytes per user a day, jobs queued, `POST /workouts/reprocess` at most hourly.
 - [ ] 18. **Fuzz the readers** (backend, M). Native fuzz targets for FIT, TCX and Endomondo, seeded from `testsupport`; a subprocess with rlimits only if they find memory blowups a size cap can't stop.
 - [ ] 19. **Separate keys** (backend + homelab, M). `sources.key_path` for the sealing key, and a `kid` with a second verification key, so the JWT key can rotate without reconnecting COROS or signing everyone out.
-- [ ] 20. **M14's cron token** (backend + frontend + taco, M; after 8). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Read-only by default was decided on 2026-12-25, so the backend's default flips; the expiry is still to settle before exposure.
+- [ ] 20. **M14's cron token** (backend + frontend + taco, M). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Read-only by default was decided on 2026-12-25, so the backend's default flips; the expiry is still to settle before exposure.
 - [ ] 21. **Recent sign-ins on the account page** (backend + frontend, S; after 10).
 - [ ] 22. **Password policy for open registration** (backend, S). Minimum length on `POST /auth/register`, a taken email as 409; only if registration is ever opened.
 

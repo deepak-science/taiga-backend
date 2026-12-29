@@ -69,13 +69,15 @@ func TestDeviceSignIn(t *testing.T) {
 		later := deviceDay.Add(80 * 24 * time.Hour)
 		user, err := m.RefreshCLISession(ctx, grant.RefreshToken, later)
 		require.NoError(t, err)
+		assert.NotEqual(t, grant.RefreshToken, user.RefreshToken, "rotated")
+		assert.Equal(t, sessions[0].ID, user.SessionID)
 		assert.Equal(t, alice.ID, user.ID)
 		sessions, err := m.CLISessions(ctx, alice)
 		require.NoError(t, err)
 		assert.True(t, sessions[0].LastUsedAt.Time.Equal(later))
 
 		// Past the first 90 days, but within 90 of that use.
-		_, err = m.RefreshCLISession(ctx, grant.RefreshToken, later.Add(80*24*time.Hour))
+		_, err = m.RefreshCLISession(ctx, user.RefreshToken, later.Add(80*24*time.Hour))
 		require.NoError(t, err)
 		_, err = m.RefreshCLISession(ctx, "not-a-token", later)
 		assert.ErrorIs(t, err, models.ErrInvalidGrant)
@@ -154,8 +156,9 @@ func TestCLISessionLapsesUnused(t *testing.T) {
 	idle := signInCLI(t, m, alice, deviceDay)
 	used := signInCLI(t, m, alice, deviceDay)
 
-	_, err := m.RefreshCLISession(ctx, used, deviceDay.Add(60*24*time.Hour))
+	refreshed, err := m.RefreshCLISession(ctx, used, deviceDay.Add(60*24*time.Hour))
 	require.NoError(t, err)
+	used = refreshed.RefreshToken
 	lapsed := deviceDay.Add(models.CLISessionTTL)
 	_, err = m.RefreshCLISession(ctx, idle, lapsed)
 	assert.ErrorIs(t, err, models.ErrInvalidGrant, "refused even before it's pruned")
@@ -164,8 +167,9 @@ func TestCLISessionLapsesUnused(t *testing.T) {
 	sessions, err := m.CLISessions(ctx, alice)
 	require.NoError(t, err)
 	require.Len(t, sessions, 1, "only the one in use is left")
-	_, err = m.RefreshCLISession(ctx, used, lapsed)
-	assert.NoError(t, err)
+	again, err := m.RefreshCLISession(ctx, used, lapsed)
+	require.NoError(t, err)
+	used = again.RefreshToken
 
 	require.NoError(t, m.RevokeCLISessionByToken(ctx, used))
 	_, err = m.RefreshCLISession(ctx, used, lapsed)
@@ -213,4 +217,67 @@ func TestCreateCLIToken(t *testing.T) {
 	require.NoError(t, m.RevokeCLISession(ctx, made.ID, alice))
 	_, err = m.RefreshCLISession(ctx, made.RefreshToken, deviceDay.Add(2*time.Hour))
 	assert.ErrorIs(t, err, models.ErrInvalidGrant)
+}
+
+func TestReusedRefreshTokenEndsOnlyItsSession(t *testing.T) {
+	ctx := context.Background()
+	m := testsupport.NewModel(t)
+	alice := createUser(t, m, "alice@example.com")
+	stolen := signInCLI(t, m, alice, deviceDay)
+	other := signInCLI(t, m, alice, deviceDay)
+	browser, err := m.StartBrowserSession(ctx, alice.ID, time.Now())
+	require.NoError(t, err)
+
+	rotated, err := m.RefreshCLISession(ctx, stolen, deviceDay.Add(time.Hour))
+	require.NoError(t, err)
+	_, err = m.CheckSession(ctx, rotated.SessionID, alice.ID)
+	require.NoError(t, err)
+
+	_, err = m.RefreshCLISession(ctx, stolen, deviceDay.Add(2*time.Hour))
+	assert.ErrorIs(t, err, models.ErrInvalidGrant)
+	_, err = m.CheckSession(ctx, rotated.SessionID, alice.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded, "the reuse ended the session, ending reads with it")
+	_, err = m.RefreshCLISession(ctx, rotated.RefreshToken, deviceDay.Add(2*time.Hour))
+	assert.ErrorIs(t, err, models.ErrInvalidGrant, "the newest token too")
+
+	_, err = m.RefreshCLISession(ctx, other, deviceDay.Add(2*time.Hour))
+	assert.NoError(t, err, "another session is untouched")
+	_, err = m.CheckSession(ctx, browser, alice.ID)
+	assert.NoError(t, err)
+}
+
+func TestBrowserSessions(t *testing.T) {
+	ctx := context.Background()
+	m := testsupport.NewModel(t)
+	alice := createUser(t, m, "alice@example.com")
+	bob := createUser(t, m, "bob@example.com")
+	sid, err := m.StartBrowserSession(ctx, alice.ID, time.Now())
+	require.NoError(t, err)
+
+	readOnly, err := m.CheckSession(ctx, sid, alice.ID)
+	require.NoError(t, err)
+	assert.False(t, readOnly)
+	_, err = m.CheckSession(ctx, sid, bob.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded, "a sid is good only for its own user")
+	_, err = m.CheckSession(ctx, sid+100, alice.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded)
+
+	listed, err := m.CLISessions(ctx, alice)
+	require.NoError(t, err)
+	assert.Empty(t, listed, "browser sessions aren't listed")
+
+	// It lasts as long as its token, then pruning takes it.
+	old, err := m.StartBrowserSession(ctx, alice.ID, time.Now().Add(-tokens.Lifetime-time.Minute))
+	require.NoError(t, err)
+	_, err = m.CheckSession(ctx, old, alice.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded)
+	require.NoError(t, m.PruneCLIAuth(ctx, time.Now()))
+	_, err = m.CheckSession(ctx, sid, alice.ID)
+	assert.NoError(t, err)
+
+	ended, err := m.EndSessions(ctx, alice.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), ended)
+	_, err = m.CheckSession(ctx, sid, alice.ID)
+	assert.ErrorIs(t, err, tokens.ErrSessionEnded)
 }

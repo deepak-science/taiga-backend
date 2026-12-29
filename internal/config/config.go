@@ -34,6 +34,33 @@ type AppConfig struct {
 type TokensConfig struct {
 	PrivateKeyPath string `mapstructure:"private_key_path"`
 	PublicKeyPath  string `mapstructure:"public_key_path"`
+	// The iss tokens are signed with and must carry; empty means auth.public_base_url, else "taiga".
+	Issuer string `mapstructure:"issuer"`
+	// The aud tokens are signed with and must carry; empty means "taiga".
+	Audience string `mapstructure:"audience"`
+}
+
+// DefaultTokenName is the issuer without auth.public_base_url, and the audience, unless tokens.issuer or tokens.audience say otherwise.
+const DefaultTokenName = "taiga"
+
+// TokenIssuer is the issuer tokens are signed with and checked for: tokens.issuer, else auth.public_base_url (so two deployments sharing a keypair still can't take each other's tokens), else "taiga".
+func (c *Config) TokenIssuer() string {
+	switch {
+	case c.Tokens.Issuer != "":
+		return c.Tokens.Issuer
+	case c.Auth.PublicBaseURL != "":
+		return strings.TrimSuffix(c.Auth.PublicBaseURL, "/")
+	default:
+		return DefaultTokenName
+	}
+}
+
+// TokenAudience is the audience tokens are signed with and checked for: tokens.audience, else "taiga".
+func (c *Config) TokenAudience() string {
+	if c.Tokens.Audience != "" {
+		return c.Tokens.Audience
+	}
+	return DefaultTokenName
 }
 
 // DB holds database configuration

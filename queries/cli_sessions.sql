@@ -84,10 +84,11 @@ INSERT INTO
     created_at,
     last_used_at,
     expires_at,
-    read_only
+    read_only,
+    kind
   )
 VALUES
-  ($1, $2, $3, $4, $4, $5, $6)
+  ($1, $2, $3, $4, $4, $5, $6, $7)
 RETURNING
   *;
 
@@ -99,21 +100,56 @@ FROM
 WHERE
   token_hash = $1;
 
--- name: TouchCliSession :exec
+-- name: RotateCliSession :execrows
+-- A refresh: the new token's hash replaces the old one, which must still be the session's, so two refreshes racing with one token can't both win.
 UPDATE cli_sessions
 SET
-  last_used_at = $2,
-  expires_at = $3
+  token_hash = sqlc.arg(new_hash),
+  last_used_at = sqlc.arg(now),
+  expires_at = sqlc.arg(expires_at)
+WHERE
+  id = sqlc.arg(id)
+  AND token_hash = sqlc.arg(old_hash);
+
+-- name: CreateRotatedCliToken :exec
+INSERT INTO
+  cli_session_rotated_tokens (token_hash, session_id, rotated_at)
+VALUES
+  ($1, $2, $3);
+
+-- name: GetRotatedCliToken :one
+SELECT
+  *
+FROM
+  cli_session_rotated_tokens
+WHERE
+  token_hash = $1;
+
+-- name: DeleteCliSessionByID :exec
+DELETE FROM cli_sessions
+WHERE
+  id = $1;
+
+-- name: GetLiveSession :one
+-- The token check, on every authenticated request: by primary key, so one indexed lookup.
+SELECT
+  user_id,
+  read_only,
+  expires_at
+FROM
+  cli_sessions
 WHERE
   id = $1;
 
 -- name: ListCliSessionsByUser :many
+-- Browser sessions aren't listed: there's one per sign-in, and each lasts only as long as its token.
 SELECT
   *
 FROM
   cli_sessions
 WHERE
   user_id = $1
+  AND kind = 'cli'
 ORDER BY
   last_used_at DESC,
   id DESC;
@@ -133,3 +169,15 @@ WHERE
 DELETE FROM cli_sessions
 WHERE
   expires_at <= $1;
+
+-- name: DeleteStaleRotatedCliTokens :exec
+-- Old refresh tokens of sessions that are gone (SQLite runs without foreign keys, so nothing cascades there), or rotated so long ago that the session would have lapsed.
+DELETE FROM cli_session_rotated_tokens
+WHERE
+  rotated_at <= $1
+  OR session_id NOT IN (
+    SELECT
+      id
+    FROM
+      cli_sessions
+  );

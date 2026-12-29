@@ -77,7 +77,7 @@ func New(m models.Model, tok tokens.Toker, fileRepo filerepo.FileRepo, opts ...O
 
 	// authenticated routes
 	r.Group(func(r chi.Router) {
-		r.Use(tok.Authenticator)
+		r.Use(tok.Authenticator(m))
 		r.Mount("/activity_files", newActivityFileRouter(m, fileRepo, o.maxUploadBytes))
 		r.Mount("/workouts", newWorkoutRouter(m, fileRepo))
 		r.Mount("/segments", newSegmentRouter(m))

@@ -57,7 +57,8 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
 - **internal/tokens**: JWT token management
   - RSA key-based signing and verification
   - Middleware for route authentication
-  - Token generation and validation
+  - Token generation and validation; every token carries `sid`, its `cli_sessions` row (a CLI session, or one browser sign-in of kind `browser`), and `Authenticator(sessions)` checks it on every request (`models.CheckSession`, one lookup by primary key, uncached), so revoking stops a token at once
+  - Issuer and audience from `tokens.issuer` (else `auth.public_base_url`, else `taiga`) and `tokens.audience` (else `taiga`); the deploy that added `sid` signed every browser out once (`docs/cli-sign-in.md`)
 
 - **internal/filerepo**: Content-addressable file storage
   - SHA-256 based file organization
@@ -319,6 +320,8 @@ db:
 tokens:
   public_key_path: "cert/test.pem"   # RSA public key for JWT verification
   private_key_path: "cert/test.key"  # RSA private key for JWT signing
+  issuer: ""                         # the tokens' iss; empty means auth.public_base_url, else "taiga" (env TAIGA_TOKENS_ISSUER; changing it signs everyone out)
+  audience: ""                       # the tokens' aud; empty means "taiga" (env TAIGA_TOKENS_AUDIENCE)
 
 file_repo:
   type: "local"                      # "local" or "s3" (s3_bucket, s3_region, s3_prefix)
@@ -359,13 +362,14 @@ sources:
 ### Signing in from a CLI (`docs/cli-sign-in.md`)
 - `POST /auth/device` - A CLI asks to sign in, optionally `{"client_name": "laptop"}`: `{device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval}`; `429` when about a hundred are already waiting, or with `Retry-After` past the client IP's rate limit (`docs/rate-limits.md`)
 - `POST /auth/device/token` - The CLI polls with `{"device_code": "..."}`: `{token, refresh_token, expires_in}` once approved, until then `400` with `{"error": ...}`, one of `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`; `429` with `Retry-After` past the client IP's rate limit, across every code
-- `POST /auth/tokens/refresh` - `{"refresh_token": "..."}` buys a new `{token, expires_in}`; `400` `invalid_grant` once the session is revoked or lapsed; `429` with `Retry-After` past the client IP's rate limit
+- `POST /auth/tokens/refresh` - `{"refresh_token": "..."}` buys a new `{token, refresh_token, expires_in}`: the refresh token rotates on every use, and one already spent, sent again, ends the whole session (`400` `invalid_grant`); `400` `invalid_grant` too once the session is revoked or lapsed; `429` with `Retry-After` past the client IP's rate limit
 - `POST /auth/tokens/revoke` - `{"refresh_token": "..."}` ends that session; `204` either way
 - `GET /auth/device/{user_code}` (requires JWT token) - The sign-in waiting on that code, `{user_code, client_name, created_at, expires_at}`; `404` once decided or run out
 - `POST /auth/device/approve`, `POST /auth/device/deny` (requires JWT token) - `{"user_code": "WDJB-MJHT"}` signs the waiting CLI in as the user, or turns it away; `204`, `404` once decided or run out
 - `GET /auth/sessions` (requires JWT token) - The user's CLI sessions, most recently used first: `{id, name, created_at, last_used_at, expires_at, read_only}`
 - `POST /auth/sessions` (requires JWT token) - Make a token on the account page, for a cron job with no one to approve a code: `{"name": "nightly export", "read_only": false}` gives `201` with the session and its `refresh_token`, shown only this once; `400` without a name (trimmed, at most 64 characters). A `read_only` session's access tokens carry a `read_only` claim, and `tokens.Authenticator` answers `403` to anything they send but `GET`, `HEAD` and `OPTIONS`
-- `DELETE /auth/sessions/{id}` (requires JWT token) - Revoke one; `204`
+- `DELETE /auth/sessions/{id}` (requires JWT token) - Revoke one; `204`, and its tokens stop working at once
+- `DELETE /auth/session` (requires JWT token) - End the session the token belongs to (a browser's sign-out); `204`. Browser sign-ins are sessions too (kind `browser`, lasting their one two-hour token), not listed by `GET /auth/sessions`
 
 ### Activity Files API (requires JWT token)
 - `GET /activity_files` - List all activity files for authenticated user (newest first); `?without_workout=true` lists only files with no workout, e.g. ones that failed to parse. Each carries `parse_failure`, why the last attempt to make or rebuild its workout couldn't read it (`unreadable`, `multi_session`, `unsupported` or `other`; `models.ParseFailure`, never the error's text). It's cleared when a workout is made or rebuilt from the file, and set on a file that has a workout when its last rebuild failed (the workout keeps its previous summary); null for files that failed before this was kept
@@ -469,7 +473,7 @@ Switch by updating `config.yaml` or setting `TAIGA_DB_DRIVER` environment variab
 ## Special Features
 
 ### JWT Authentication
-- RSA key-based JWT tokens for stateless authentication
+- RSA key-based JWT tokens, each naming its session (`sid`), which every request checks, so a revoked session's tokens stop at once
 - Middleware protection for routes requiring authentication
 - Keys stored in `cert/` directory (generated with `just generate_keypair`)
 

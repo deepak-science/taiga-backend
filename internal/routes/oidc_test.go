@@ -134,8 +134,7 @@ func (a *oidcAPI) call(c *http.Client, user *tokens.UserToken, method, path stri
 	req, err := http.NewRequest(method, a.srv.URL+path, nil)
 	require.NoError(a.t, err)
 	if user != nil {
-		token, err := a.toker.EncodeUser(user)
-		require.NoError(a.t, err)
+		token := testsupport.SignIn(a.t, a.m, a.toker, user.ID, user.Email)
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.Do(req)
