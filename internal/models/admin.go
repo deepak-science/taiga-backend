@@ -60,6 +60,26 @@ func (m *storeModel) SetAdmin(ctx context.Context, email string, admin bool) (*U
 	if err != nil {
 		return nil, err
 	}
+	match, err := accountByEmail(ctx, q, email)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := q.SetUserAdmin(ctx, &db.SetUserAdminParams{ID: match.ID, IsAdmin: admin}); err != nil {
+		return nil, err
+	}
+	return match, nil
+}
+
+// AccountByEmail is the one account with that email, matched without case; ErrNoSuchAccount when there's none, or several and none exactly.
+func (m *storeModel) AccountByEmail(ctx context.Context, email string) (*UserNoPassword, error) {
+	q, err := m.store.GetQuerier()
+	if err != nil {
+		return nil, err
+	}
+	return accountByEmail(ctx, q, email)
+}
+
+func accountByEmail(ctx context.Context, q db.Querier, email string) (*UserNoPassword, error) {
 	users, err := q.GetUsersByEmail(ctx, email)
 	if err != nil {
 		return nil, err
@@ -73,9 +93,6 @@ func (m *storeModel) SetAdmin(ctx context.Context, email string, admin bool) (*U
 	}
 	if match == nil {
 		return nil, ErrNoSuchAccount
-	}
-	if _, err := q.SetUserAdmin(ctx, &db.SetUserAdminParams{ID: match.ID, IsAdmin: admin}); err != nil {
-		return nil, err
 	}
 	return &UserNoPassword{ID: match.ID, Email: match.Email, DisplayName: match.DisplayName}, nil
 }
@@ -98,7 +115,9 @@ type AdminAccount struct {
 	Admin         bool       `json:"admin"`
 	CreatedAt     time.Time  `json:"created_at"`
 	LastSeenAt    *time.Time `json:"last_seen_at"`
-	Password      bool       `json:"password"`
+	// When an admin disabled the account; null while it can sign in.
+	DisabledAt *time.Time `json:"disabled_at"`
+	Password   bool       `json:"password"`
 	// The issuers of the account's linked sign-ins, in the order they were linked.
 	Identities []string `json:"identities"`
 	Workouts   int64    `json:"workouts"`
@@ -140,6 +159,10 @@ func (m *storeModel) AdminAccounts(ctx context.Context, admins Admins) ([]*Admin
 			}
 			if a.Identities == nil {
 				a.Identities = []string{}
+			}
+			if r.DisabledAt.Valid {
+				t := r.DisabledAt.Time.UTC()
+				a.DisabledAt = &t
 			}
 			if r.LastSeenAt.Valid {
 				t := r.LastSeenAt.Time.UTC()

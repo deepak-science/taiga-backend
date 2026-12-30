@@ -1,4 +1,5 @@
 // admin grants or revokes the admin role, which the API can't, so the first admin is made from inside the deployment.
+// It also disables and enables accounts, as the API's admins can, for a deployment whose admins can't sign in.
 //
 // In the cluster: kubectl -n taiga exec deploy/taiga-backend -- admin -grant you@example.com
 package main
@@ -8,27 +9,37 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"time"
 
 	"gitea.deepak.science/deepak/taiga/internal/config"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 )
 
+type action struct {
+	grant, revoke, disable, enable string
+	list                           bool
+}
+
 func main() {
-	grant := flag.String("grant", "", "give the account with this email the admin role")
-	revoke := flag.String("revoke", "", "take the admin role from the account with this email")
-	list := flag.Bool("list", false, "list the accounts that hold the role")
+	var a action
+	flag.StringVar(&a.grant, "grant", "", "give the account with this email the admin role")
+	flag.StringVar(&a.revoke, "revoke", "", "take the admin role from the account with this email")
+	flag.StringVar(&a.disable, "disable", "", "disable the account with this email, ending its sessions and keeping its data")
+	flag.StringVar(&a.enable, "enable", "", "enable the account with this email again")
+	flag.BoolVar(&a.list, "list", false, "list the accounts that hold the role")
 	flag.Parse()
 
 	set := 0
-	for _, on := range []bool{*grant != "", *revoke != "", *list} {
+	for _, on := range []bool{a.grant != "", a.revoke != "", a.disable != "", a.enable != "", a.list} {
 		if on {
 			set++
 		}
 	}
 	if set != 1 || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "use exactly one of -grant, -revoke or -list")
+		fmt.Fprintln(os.Stderr, "use exactly one of -grant, -revoke, -disable, -enable or -list")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -43,38 +54,62 @@ func main() {
 	}
 	defer func() { _ = m.Close() }()
 
-	if err := run(context.Background(), m, models.NewAdmins(cfg.Auth.Admins), *grant, *revoke, *list); err != nil {
+	if err := run(context.Background(), m, models.NewAdmins(cfg.Auth.Admins), a, os.Stdout); err != nil {
 		_ = m.Close()
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, m models.Model, admins models.Admins, grant, revoke string, list bool) error {
+func run(ctx context.Context, m models.Model, admins models.Admins, a action, out io.Writer) error {
+	say := func(format string, args ...any) { _, _ = fmt.Fprintf(out, format, args...) }
 	switch {
-	case grant != "":
-		u, err := m.SetAdmin(ctx, grant, true)
+	case a.grant != "":
+		u, err := m.SetAdmin(ctx, a.grant, true)
 		if err != nil {
-			return describe(grant, err)
+			return describe(a.grant, err)
 		}
-		fmt.Printf("user %d (%s) is an admin\n", u.ID, u.Email)
-	case revoke != "":
-		u, err := m.SetAdmin(ctx, revoke, false)
+		say("user %d (%s) is an admin\n", u.ID, u.Email)
+	case a.revoke != "":
+		u, err := m.SetAdmin(ctx, a.revoke, false)
 		if err != nil {
-			return describe(revoke, err)
+			return describe(a.revoke, err)
 		}
-		fmt.Printf("user %d (%s) is no longer an admin\n", u.ID, u.Email)
+		say("user %d (%s) is no longer an admin\n", u.ID, u.Email)
 		// auth.admins grants the role without a row to clear, so revoking can't take it from a listed account.
 		if st, err := m.AdminStatus(ctx, u.ID); err == nil && admins.Is(st) {
-			fmt.Printf("but auth.admins still lists %s, so it keeps the role until that changes\n", u.Email)
+			say("but auth.admins still lists %s, so it keeps the role until that changes\n", u.Email)
 		}
-	case list:
+	case a.disable != "", a.enable != "":
+		email, disable := a.enable, false
+		if a.disable != "" {
+			email, disable = a.disable, true
+		}
+		u, err := m.AccountByEmail(ctx, email)
+		if err != nil {
+			return describe(email, err)
+		}
+		// No actor: this runs inside the deployment, for no account, so only the last-admin rule applies.
+		state, err := m.SetAccountDisabled(ctx, admins, 0, u.ID, disable, time.Now())
+		if err != nil {
+			return describe(email, err)
+		}
+		if disable {
+			say("user %d (%s) is disabled; %d sessions ended\n", u.ID, u.Email, state.EndedSessions)
+		} else {
+			say("user %d (%s) is enabled\n", u.ID, u.Email)
+		}
+	case a.list:
 		accounts, err := m.AdminAccounts(ctx, admins)
 		if err != nil {
 			return err
 		}
-		for _, a := range accounts {
-			if a.Admin {
-				fmt.Printf("%d\t%s\n", a.ID, a.Email)
+		for _, acct := range accounts {
+			if acct.Admin {
+				disabled := ""
+				if acct.DisabledAt != nil {
+					disabled = "\tdisabled"
+				}
+				say("%d\t%s%s\n", acct.ID, acct.Email, disabled)
 			}
 		}
 	}

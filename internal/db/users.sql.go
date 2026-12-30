@@ -189,7 +189,7 @@ func (q *Queries) GetUsersByEmail(ctx context.Context, lower string) ([]*GetUser
 
 const listUsers = `-- name: ListUsers :many
 SELECT
-  id, email, display_name, password, created_at, updated_at, email_verified, is_admin, last_seen_at
+  id, email, display_name, password, created_at, updated_at, email_verified, is_admin, last_seen_at, disabled_at
 FROM
   users
 ORDER BY
@@ -215,6 +215,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]*User, error) {
 			&i.EmailVerified,
 			&i.IsAdmin,
 			&i.LastSeenAt,
+			&i.DisabledAt,
 		); err != nil {
 			return nil, err
 		}

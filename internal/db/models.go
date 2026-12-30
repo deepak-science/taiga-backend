@@ -195,6 +195,7 @@ type User struct {
 	EmailVerified bool               `json:"email_verified"`
 	IsAdmin       bool               `json:"is_admin"`
 	LastSeenAt    pgtype.Timestamptz `json:"last_seen_at"`
+	DisabledAt    pgtype.Timestamptz `json:"disabled_at"`
 }
 
 type UserIdentity struct {

@@ -52,6 +52,8 @@ func newAdminRouter(m models.Model, o options) http.Handler {
 	router.Get("/accounts", getAdminAccounts(m, o.admins))
 	router.Post("/accounts", postAdminAccount(m))
 	router.Delete("/accounts/{userid}/sessions", deleteAdminSessions(m))
+	router.Post("/accounts/{userid}/disable", setAccountDisabled(m, o.admins, true))
+	router.Post("/accounts/{userid}/enable", setAccountDisabled(m, o.admins, false))
 	router.Get("/jobs", getAdminJobs(m))
 	router.Post("/jobs/{jobid}/retry", retryAdminJob(m))
 	router.Delete("/jobs/{jobid}", dropAdminJob(m))
@@ -420,5 +422,35 @@ func pathID(w http.ResponseWriter, r *http.Request, name string) (int32, bool) {
 func noteSeen(ctx context.Context, m models.Model, userID int32) {
 	if err := m.NoteSeen(ctx, userID, time.Now()); err != nil {
 		log.Printf("noting user %d seen: %v", userID, err)
+	}
+}
+
+// setAccountDisabled disables an account, ending its sessions and keeping its data, or enables it again: 200 with the account's state.
+// 404 for an unknown account, 409 for the admin's own account or the last enabled admin.
+func setAccountDisabled(m models.Model, admins models.Admins, disabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userToken, err := tokens.UserTokenFromContext(r.Context())
+		if err != nil {
+			unauthorizedHandler(w, r)
+			return
+		}
+		userID, ok := pathID(w, r, "userid")
+		if !ok {
+			return
+		}
+		state, err := m.SetAccountDisabled(r.Context(), admins, userToken.ID, userID, disabled, time.Now())
+		switch {
+		case models.IsNotFound(err):
+			notFoundHandler(w, r)
+		case errors.Is(err, models.ErrDisableSelf), errors.Is(err, models.ErrLastAdmin):
+			conflictError(w, err)
+		case errors.Is(err, models.ErrAccountDisabled):
+			// The admin's own account was disabled while this request waited.
+			unauthorizedHandler(w, r)
+		case err != nil:
+			serverError(w, err)
+		default:
+			writeJSON(w, state)
+		}
 	}
 }

@@ -341,26 +341,34 @@ func (q *Queries) GetDeviceAuthorizationByHash(ctx context.Context, deviceCodeHa
 
 const getLiveSession = `-- name: GetLiveSession :one
 SELECT
-  user_id,
-  read_only,
-  expires_at
+  cli_sessions.user_id,
+  cli_sessions.read_only,
+  cli_sessions.expires_at,
+  users.disabled_at
 FROM
   cli_sessions
+  JOIN users ON users.id = cli_sessions.user_id
 WHERE
-  id = $1
+  cli_sessions.id = $1
 `
 
 type GetLiveSessionRow struct {
-	UserID    int32              `json:"user_id"`
-	ReadOnly  bool               `json:"read_only"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	UserID     int32              `json:"user_id"`
+	ReadOnly   bool               `json:"read_only"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	DisabledAt pgtype.Timestamptz `json:"disabled_at"`
 }
 
-// The token check, on every authenticated request: by primary key, so one indexed lookup.
+// The token check, on every authenticated request: by primary key, so one indexed lookup, with whether an admin has disabled the account.
 func (q *Queries) GetLiveSession(ctx context.Context, id int32) (*GetLiveSessionRow, error) {
 	row := q.db.QueryRow(ctx, getLiveSession, id)
 	var i GetLiveSessionRow
-	err := row.Scan(&i.UserID, &i.ReadOnly, &i.ExpiresAt)
+	err := row.Scan(
+		&i.UserID,
+		&i.ReadOnly,
+		&i.ExpiresAt,
+		&i.DisabledAt,
+	)
 	return &i, err
 }
 

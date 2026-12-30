@@ -140,6 +140,45 @@ func (q *Queries) DeleteIdleJob(ctx context.Context, id int32) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const disableUser = `-- name: DisableUser :execrows
+UPDATE users
+SET
+  disabled_at = $2
+WHERE
+  id = $1
+  AND disabled_at IS NULL
+`
+
+type DisableUserParams struct {
+	ID         int32              `json:"id"`
+	DisabledAt pgtype.Timestamptz `json:"disabled_at"`
+}
+
+// An account already disabled keeps the time it was first disabled.
+func (q *Queries) DisableUser(ctx context.Context, arg *DisableUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableUser, arg.ID, arg.DisabledAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const enableUser = `-- name: EnableUser :execrows
+UPDATE users
+SET
+  disabled_at = NULL
+WHERE
+  id = $1
+`
+
+func (q *Queries) EnableUser(ctx context.Context, id int32) (int64, error) {
+	result, err := q.db.Exec(ctx, enableUser, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const enqueueAllWorkouts = `-- name: EnqueueAllWorkouts :execrows
 INSERT INTO
   jobs (user_id, kind, workout_id, run_at)
@@ -216,6 +255,23 @@ func (q *Queries) GetUserAdmin(ctx context.Context, id int32) (*GetUserAdminRow,
 	return &i, err
 }
 
+const getUserDisabledAt = `-- name: GetUserDisabledAt :one
+SELECT
+  disabled_at
+FROM
+  users
+WHERE
+  id = $1
+`
+
+// Whether an admin has disabled the account: every way of starting a session asks first.
+func (q *Queries) GetUserDisabledAt(ctx context.Context, id int32) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getUserDisabledAt, id)
+	var disabled_at pgtype.Timestamptz
+	err := row.Scan(&disabled_at)
+	return disabled_at, err
+}
+
 const listAccountsForAdmin = `-- name: ListAccountsForAdmin :many
 SELECT
   users.id,
@@ -225,6 +281,7 @@ SELECT
   users.is_admin,
   users.created_at,
   users.last_seen_at,
+  users.disabled_at,
   CAST(users.password IS NOT NULL AS BOOLEAN) AS has_password,
   (
     SELECT
@@ -281,6 +338,7 @@ type ListAccountsForAdminRow struct {
 	IsAdmin             bool               `json:"is_admin"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	LastSeenAt          pgtype.Timestamptz `json:"last_seen_at"`
+	DisabledAt          pgtype.Timestamptz `json:"disabled_at"`
 	HasPassword         bool               `json:"has_password"`
 	Workouts            int64              `json:"workouts"`
 	Files               int64              `json:"files"`
@@ -306,6 +364,7 @@ func (q *Queries) ListAccountsForAdmin(ctx context.Context) ([]*ListAccountsForA
 			&i.IsAdmin,
 			&i.CreatedAt,
 			&i.LastSeenAt,
+			&i.DisabledAt,
 			&i.HasPassword,
 			&i.Workouts,
 			&i.Files,
@@ -349,6 +408,57 @@ func (q *Queries) ListAllIdentityIssuers(ctx context.Context) ([]*ListAllIdentit
 	for rows.Next() {
 		var i ListAllIdentityIssuersRow
 		if err := rows.Scan(&i.UserID, &i.Issuer); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnabledAdminCandidates = `-- name: ListEnabledAdminCandidates :many
+SELECT
+  id,
+  email,
+  email_verified,
+  is_admin
+FROM
+  users
+WHERE
+  disabled_at IS NULL
+  AND (
+    is_admin
+    OR email_verified
+  )
+ORDER BY
+  id
+`
+
+type ListEnabledAdminCandidatesRow struct {
+	ID            int32  `json:"id"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	IsAdmin       bool   `json:"is_admin"`
+}
+
+// The accounts that could hold the admin role and aren't disabled: granted it, or with a verified email auth.admins might list.
+func (q *Queries) ListEnabledAdminCandidates(ctx context.Context) ([]*ListEnabledAdminCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledAdminCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListEnabledAdminCandidatesRow{}
+	for rows.Next() {
+		var i ListEnabledAdminCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.EmailVerified,
+			&i.IsAdmin,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

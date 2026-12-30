@@ -32,6 +32,7 @@ SELECT
   users.is_admin,
   users.created_at,
   users.last_seen_at,
+  users.disabled_at,
   CAST(users.password IS NOT NULL AS BOOLEAN) AS has_password,
   (
     SELECT
@@ -275,5 +276,48 @@ SELECT
   created_at
 FROM
   source_clients
+ORDER BY
+  id;
+
+-- name: GetUserDisabledAt :one
+-- Whether an admin has disabled the account: every way of starting a session asks first.
+SELECT
+  disabled_at
+FROM
+  users
+WHERE
+  id = $1;
+
+-- name: DisableUser :execrows
+-- An account already disabled keeps the time it was first disabled.
+UPDATE users
+SET
+  disabled_at = $2
+WHERE
+  id = $1
+  AND disabled_at IS NULL;
+
+-- name: EnableUser :execrows
+UPDATE users
+SET
+  disabled_at = NULL
+WHERE
+  id = $1;
+
+-- name: ListEnabledAdminCandidates :many
+-- The accounts that could hold the admin role and aren't disabled: granted it, or with a verified email auth.admins might list.
+SELECT
+  id,
+  email,
+  email_verified,
+  is_admin
+FROM
+  users
+WHERE
+  disabled_at IS NULL
+  AND (
+    is_admin
+    OR email_verified
+  )
 ORDER BY
   id;

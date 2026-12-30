@@ -99,6 +99,9 @@ type Querier interface {
 	DeleteWorkoutTrack(ctx context.Context, arg *DeleteWorkoutTrackParams) error
 	DeleteWorkoutWeather(ctx context.Context, arg *DeleteWorkoutWeatherParams) error
 	DenyDeviceAuthorization(ctx context.Context, arg *DenyDeviceAuthorizationParams) (int64, error)
+	// An account already disabled keeps the time it was first disabled.
+	DisableUser(ctx context.Context, arg *DisableUserParams) (int64, error)
+	EnableUser(ctx context.Context, id int32) (int64, error)
 	// Every user's file-backed workouts, current or not; one already queued is skipped by idx_jobs_pending.
 	EnqueueAllWorkouts(ctx context.Context, runAt pgtype.Timestamptz) (int64, error)
 	// One pending detection per user (idx_jobs_pending), however many workouts change before it runs.
@@ -129,7 +132,7 @@ type Querier interface {
 	GetIdentityUser(ctx context.Context, arg *GetIdentityUserParams) (*GetIdentityUserRow, error)
 	GetJob(ctx context.Context, arg *GetJobParams) (*Job, error)
 	GetJobForAdmin(ctx context.Context, id int32) (*Job, error)
-	// The token check, on every authenticated request: by primary key, so one indexed lookup.
+	// The token check, on every authenticated request: by primary key, so one indexed lookup, with whether an admin has disabled the account.
 	GetLiveSession(ctx context.Context, id int32) (*GetLiveSessionRow, error)
 	// What the approval page shows: one nobody has decided yet and that hasn't run out.
 	GetPendingDeviceAuthorization(ctx context.Context, arg *GetPendingDeviceAuthorizationParams) (*DeviceAuthorization, error)
@@ -144,6 +147,8 @@ type Querier interface {
 	GetStretch(ctx context.Context, arg *GetStretchParams) (*Stretch, error)
 	GetUser(ctx context.Context, id int32) (*GetUserRow, error)
 	GetUserAdmin(ctx context.Context, id int32) (*GetUserAdminRow, error)
+	// Whether an admin has disabled the account: every way of starting a session asks first.
+	GetUserDisabledAt(ctx context.Context, id int32) (pgtype.Timestamptz, error)
 	//
 	// -- name: UpdateUser :exec
 	// UPDATE users
@@ -182,6 +187,8 @@ type Querier interface {
 	// A jittery run that route detection placed counts too, at its route's length, unless the user excluded it as well.
 	// Bucketing by local week, month or year happens in Go, since the two databases share no date functions.
 	ListCountedWorkoutsInWindow(ctx context.Context, arg *ListCountedWorkoutsInWindowParams) ([]*ListCountedWorkoutsInWindowRow, error)
+	// The accounts that could hold the admin role and aren't disabled: granted it, or with a verified email auth.admins might list.
+	ListEnabledAdminCandidates(ctx context.Context) ([]*ListEnabledAdminCandidatesRow, error)
 	ListIdentitiesByUser(ctx context.Context, userID int32) ([]*UserIdentity, error)
 	ListJitterMarkedWorkouts(ctx context.Context, userID int32) ([]int32, error)
 	// The jittery runs route detection places on routes, with the mark each has now.

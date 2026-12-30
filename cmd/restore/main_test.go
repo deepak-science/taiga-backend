@@ -244,3 +244,26 @@ func TestARestoreLeavesOutWeatherForAnotherSpan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, after.Accounts[0].Weather, len(readings)-1, "the reading for the old span is left for the sweep to ask again")
 }
+
+func TestRestoreKeepsAnAccountDisabled(t *testing.T) {
+	ctx := context.Background()
+	src := newDeployment(t)
+	alice := src.user(t, "alice@example.com")
+	src.user(t, "bob@example.com")
+	_, err := src.m.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, alice.ID, true, day)
+	require.NoError(t, err)
+	_, archive := src.backup(t)
+
+	dst := newDeployment(t)
+	require.NoError(t, run(ctx, dst.m, dst.repo, bytes.NewReader(archive), io.Discard))
+	after, err := dst.m.ExportDeployment(ctx, true, day)
+	require.NoError(t, err)
+	require.Len(t, after.Accounts, 2)
+	require.NotNil(t, after.Accounts[0].DisabledAt)
+	assert.True(t, day.Equal(*after.Accounts[0].DisabledAt))
+	assert.Nil(t, after.Accounts[1].DisabledAt)
+	u, err := dst.m.AccountByEmail(ctx, "alice@example.com")
+	require.NoError(t, err)
+	_, err = dst.m.StartBrowserSession(ctx, u.ID, day)
+	assert.ErrorIs(t, err, models.ErrAccountDisabled)
+}

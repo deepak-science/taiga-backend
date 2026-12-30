@@ -123,7 +123,7 @@ The backend half is built (`docs/weather.md`); the archive has how the sources c
 ## M18 — Admins
 
 - [ ] **Later, from the provider:** an OIDC group or claim (authentik's groups) that grants the role at sign-in, per provider, off by default.
-- [ ] **Disabling an account, and registration at runtime:** both need state the token check doesn't read yet. Deleting an account and everything it owns is its own piece of work: files are shared by hash.
+- [ ] **Registration at runtime:** needs the setting kept in the database, not only in config. Disabling an account is done in the backend (M20 item 9, archived; the `#/admin` button is left). Deleting an account and everything it owns is its own piece of work: files are shared by hash.
 - [ ] **Replacing the deployment's registration with COROS.**
 - [x] **Why files failed to parse,** as counts by reason. By user is done; the reason is stored on the file (`parse_failure`) and counted on `GET /admin/deployment`.
 - [x] **A job can't take the server down:** a handler's panic is a failed attempt, and a job whose attempts keep killing the process goes dead at the attempt limit instead of being claimed forever (`docs/admin.md`, "Failed, panicked and dead jobs").
@@ -156,7 +156,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 6. **The client's real IP** (backend + homelab, M; before 10; the homelab half is what lets the sign-in limits, item 7, tell clients apart). `app.trusted_proxies` CIDRs, rightmost untrusted `X-Forwarded-For`; Traefik's public entrypoint trusts no forwarded headers (or, for Cloudflare, only cloudflared's).
   - [x] Backend: `app.trusted_proxies` and `internal/clientip`, the request log's `client_ip=`; `clientip.FromRequest` for 7 and 10.
   - [ ] Homelab (proxmox-homelab): Traefik's entrypoint trust (none on `public`, cloudflared's only on `web`) and `TAIGA_APP_TRUSTED_PROXIES` set to the pod network.
-- [ ] 9. **Disabling an account** (backend + frontend, M). M18's item: an admin flag the token check reads, and a button on `#/admin`. Item 8 (archived) put a session lookup in the token check (`models.CheckSession`), so the flag can join it there.
+- [ ] 9. **Disabling an account** (frontend, S). The backend half is done (archived): `POST /admin/accounts/{id}/disable` and `/enable`, and `disabled_at` on `GET /admin/accounts` (`docs/admin.md`, "Disabling an account"). Left: a Disable / Enable button per account on `#/admin`, none on the admin's own row, showing the `409`'s reason (their own account, the last enabled admin).
 - [ ] 10. **An audit trail** (backend, M; after 6). `audit:` JSON lines for sign-ins, sessions, identities, export, import and admin calls, with the client IP; `taiga_auth_attempts_total{method,outcome}`.
 - [ ] 11. **Security headers** (frontend, S–M). CSP, HSTS, nosniff, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `server_tokens off` in nginx; `Cache-Control: no-store` on `/api/`. Checked in a browser with the map and graphs.
 - [x] 12. **A backup before every deploy** (homelab, M). Done: proxmox-homelab#296 (2026-12-23), ticked out of M19 into `docs/roadmap-archive.md` (68ea06e).
