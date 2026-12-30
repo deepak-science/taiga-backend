@@ -263,3 +263,37 @@ func TestASyncDisabledAfterItsLastFileAsksNoHistoryOrFigures(t *testing.T) {
 	assert.Positive(t, listsAfter, "COROS is listed again")
 	assert.Positive(t, detailsAfter, "the figures are asked for")
 }
+
+func TestASyncWhoseTimeRunsOutAtTheHistorysDisabledCheckFinishes(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+	old, _ := a.old(1, 300*24*time.Hour)
+	alice.uploadWorkout(old)
+	conn, user := a.connection(alice)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	historyLists := 0
+	src := &stubSource{
+		list: func(from, to time.Time) ([]coros.Activity, error) {
+			if to.After(a.now.Add(-24 * time.Hour)) {
+				return nil, nil
+			}
+			// The history's month is too full for one list, and the sync's time runs out as COROS says so:
+			// the next thing it does is ask whether the account is disabled.
+			historyLists++
+			cancel()
+			return nil, coros.ErrTooMany
+		},
+		files: func(coros.Activity) ([][]byte, error) { return nil, nil },
+	}
+	res, err := a.m.SyncSource(ctx, conn, src, testsupport.NewFileRepo(t), a.now, user)
+	require.NoError(t, err, "running out of time in the history search doesn't fail the sync, which would retry and could go dead")
+	assert.Equal(t, 1, historyLists, "nothing is listed once the time is gone")
+	assert.Contains(t, res.MatchProblem, context.Canceled.Error())
+	_, err = a.m.SourceConnectionByKind(t.Context(), coros.Kind, user)
+	require.NoError(t, err)
+	assert.Contains(t, a.sources(alice).Connections[0].LastError, "history", "the connection says why")
+}

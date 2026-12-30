@@ -62,7 +62,10 @@ func (m *storeModel) matchSourceHistory(ctx context.Context, conn *SourceConnect
 		// Asked before each list, as SyncSource asks before its own: an account disabled while the sync ran stops here.
 		// The cursor is already saved, so nothing is lost; the next sync after it's enabled searches again.
 		if paused, err := accountDisabled(ctx, q, userToken.ID); err != nil || paused {
-			return matched, "", err
+			if err != nil && ctx.Err() != nil {
+				return matched, stopped(ctx.Err()), nil
+			}
+			return matched, problem, err
 		}
 		activities, err := src.List(ctx, to.Add(-width), to)
 		lists++
@@ -74,7 +77,10 @@ func (m *storeModel) matchSourceHistory(ctx context.Context, conn *SourceConnect
 			}
 			width /= 2
 			if paused, err := accountDisabled(ctx, q, userToken.ID); err != nil || paused {
-				return matched, "", err
+				if err != nil && ctx.Err() != nil {
+					return matched, stopped(ctx.Err()), nil
+				}
+				return matched, problem, err
 			}
 			activities, err = src.List(ctx, to.Add(-width), to)
 			lists++
