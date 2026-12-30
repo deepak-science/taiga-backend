@@ -638,3 +638,42 @@ func TestADisabledAccountsReprocessingWaitsUntilItIsEnabled(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, workouts.ProcessorVersion, got.ProcessorVersion)
 }
+
+// disablingOnClaim is the model with an admin disabling the account of each job in the moment after the worker claims it.
+type disablingOnClaim struct {
+	models.Model
+	t *testing.T
+}
+
+func (d *disablingOnClaim) ClaimJob(ctx context.Context, now, leaseUntil time.Time) (*models.Job, error) {
+	job, err := d.Model.ClaimJob(ctx, now, leaseUntil)
+	if job != nil {
+		_, disableErr := d.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, job.UserID, true, now)
+		require.NoError(d.t, disableErr)
+	}
+	return job, err
+}
+
+func TestAWeatherFetchClaimedJustBeforeTheDisableAsksNothing(t *testing.T) {
+	w, c, fake, m, alice, wo := weatherWorker(t)
+	drain(t, w)
+	c.advance(25 * time.Hour)
+	require.NoError(t, m.EnqueueFetchWeather(t.Context(), wo.ID, c.now(), alice))
+
+	racing := jobs.NewWorker(&disablingOnClaim{Model: m, t: t}, testsupport.NewFileRepo(t))
+	racing.Weather, racing.Now = w.Weather, w.Now
+	found, err := racing.RunOnce(t.Context())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Empty(t, fake.Requests(), "the provider hears nothing for the disabled account")
+	done, err := m.Jobs(t.Context(), models.JobDone, 10, alice)
+	require.NoError(t, err)
+	require.NotEmpty(t, done, "the fetch finishes rather than retrying")
+	assert.Equal(t, models.JobFetchWeather, done[0].Kind)
+
+	disable(t, m, alice, false)
+	c.advance(time.Hour)
+	w.SweepWeather(t.Context())
+	drain(t, w)
+	assert.Len(t, fake.Requests(), 1, "the next sweep after enabling asks")
+}

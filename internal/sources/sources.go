@@ -282,6 +282,12 @@ func (g *Manager) Sync(ctx context.Context, fileRepo filerepo.FileRepo, userToke
 
 // syncConnection is one pass of Sync over the connection as stored now; it's ErrSourceSuperseded, with nothing recorded on the connection, once that has been replaced or removed.
 func (g *Manager) syncConnection(ctx context.Context, fileRepo filerepo.FileRepo, userToken *tokens.UserToken) (*models.SyncResult, error) {
+	// Asked before the tokens are refreshed: the job may have been claimed, or this be the pass after a reconnect, just before an admin disabled the account.
+	if err := g.m.AccountEnabled(ctx, userToken.ID); errors.Is(err, models.ErrAccountDisabled) {
+		return &models.SyncResult{Paused: true}, nil
+	} else if err != nil {
+		return nil, err
+	}
 	conn, err := g.m.SourceConnectionByKind(ctx, coros.Kind, userToken)
 	if models.IsNotFound(err) {
 		return &models.SyncResult{}, nil

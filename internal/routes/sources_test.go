@@ -1054,3 +1054,97 @@ func TestACOROSLinkFinishedAfterTheDisableIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all, "and no sync was queued")
 }
+
+// disablingOnClaim is the model with an admin disabling the account of each job in the moment after the worker claims it.
+type disablingOnClaim struct {
+	models.Model
+	t *testing.T
+}
+
+func (d *disablingOnClaim) ClaimJob(ctx context.Context, now, leaseUntil time.Time) (*models.Job, error) {
+	job, err := d.Model.ClaimJob(ctx, now, leaseUntil)
+	if job != nil {
+		_, disableErr := d.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, job.UserID, true, now)
+		require.NoError(d.t, disableErr)
+	}
+	return job, err
+}
+
+func TestASyncClaimedJustBeforeTheDisableCallsNothing(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+	_, user := a.connection(alice)
+	a.fake.Add(a.run(1, time.Hour))
+	registrations, lists, files, downloads, revocations := a.fake.Counts()
+
+	racing := jobs.NewWorker(&disablingOnClaim{Model: a.m, t: t}, a.repo)
+	racing.Sources, racing.Now = a.worker.Sources, a.worker.Now
+	a.now = a.now.Add(time.Hour)
+	racing.SweepSources(t.Context())
+	found, err := racing.RunOnce(t.Context())
+	require.NoError(t, err)
+	require.True(t, found)
+	r, l, f, d, rv := a.fake.Counts()
+	assert.Equal(t, []int{registrations, lists, files, downloads, revocations}, []int{r, l, f, d, rv}, "COROS hears nothing for the disabled account")
+	done, err := a.m.Jobs(t.Context(), models.JobDone, 10, user)
+	require.NoError(t, err)
+	require.NotEmpty(t, done, "the sync finishes rather than retrying")
+	assert.Equal(t, models.JobSyncSource, done[0].Kind)
+
+	setDisabledAt(t, a.m, user, false, a.now)
+	a.now = a.now.Add(time.Hour)
+	a.worker.SweepSources(t.Context())
+	a.sync()
+	_, l, _, _, _ = a.fake.Counts()
+	assert.Equal(t, lists+1, l, "the next sweep after enabling syncs")
+	again := &apiClient{t: t, srv: a.srv, token: testsupport.SignIn(t, a.m, a.toker, user.ID, user.Email)}
+	assert.Len(t, a.workouts(again), 1)
+}
+
+func TestASyncRunningWhenTheAccountIsDisabledStopsBeforeTheNextFile(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+	conn, user := a.connection(alice)
+	repo := testsupport.NewFileRepo(t)
+	first, second := a.run(1, 3*time.Hour), a.run(2, 2*time.Hour)
+	activities := []coros.Activity{
+		{ID: first.ID, SportType: 100, Start: first.Start},
+		{ID: second.ID, SportType: 100, Start: second.Start},
+	}
+	disabling := true
+	src := &stubSource{
+		list: func(from, to time.Time) ([]coros.Activity, error) {
+			if disabling {
+				// The admin disables the account while COROS answers the list.
+				disabling = false
+				setDisabledAt(t, a.m, user, true, a.now)
+			}
+			return activities, nil
+		},
+		files: func(act coros.Activity) ([][]byte, error) {
+			if act.ID == first.ID {
+				return [][]byte{first.File}, nil
+			}
+			return [][]byte{second.File}, nil
+		},
+	}
+	res, err := a.m.SyncSource(t.Context(), conn, src, repo, a.now, user)
+	require.NoError(t, err)
+	assert.True(t, res.Paused)
+	assert.Zero(t, src.asked, "no file is asked for once the account is disabled")
+	assert.Zero(t, res.Imported)
+	held, err := a.m.SourceConnectionByKind(t.Context(), coros.Kind, user)
+	require.NoError(t, err)
+	assert.True(t, held.SyncedThrough.Time.Equal(first.Start), "the cursor waits at the first activity not fetched")
+
+	setDisabledAt(t, a.m, user, false, a.now)
+	res, err = a.m.SyncSource(t.Context(), conn, src, repo, a.now, user)
+	require.NoError(t, err)
+	assert.False(t, res.Paused)
+	assert.Equal(t, 2, src.asked)
+	assert.Equal(t, 2, res.Imported, "both come in once the account is enabled")
+}

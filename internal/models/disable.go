@@ -29,6 +29,15 @@ func accountEnabled(ctx context.Context, q db.Querier, userID int32) error {
 	return nil
 }
 
+// accountDisabled is whether an admin has disabled the account, for background work to stop at.
+func accountDisabled(ctx context.Context, q db.Querier, userID int32) (bool, error) {
+	err := accountEnabled(ctx, q, userID)
+	if errors.Is(err, ErrAccountDisabled) {
+		return true, nil
+	}
+	return false, err
+}
+
 // AccountEnabled is ErrAccountDisabled once an admin has disabled the account, for a flow started before then that is about to call out for it.
 func (m *storeModel) AccountEnabled(ctx context.Context, userID int32) error {
 	q, err := m.store.GetQuerier()
