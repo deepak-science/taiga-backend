@@ -26,13 +26,24 @@ WHERE
       jobs AS due
     WHERE
       (
-        state = 'queued'
-        AND run_at <= $2
+        (
+          state = 'queued'
+          AND run_at <= $2
+        )
+        OR (
+          state = 'running'
+          AND lease_until < $2
+          AND due.attempts < $3
+        )
       )
-      OR (
-        state = 'running'
-        AND lease_until < $2
-        AND due.attempts < $3
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          users
+        WHERE
+          users.id = due.user_id
+          AND users.disabled_at IS NOT NULL
       )
     ORDER BY
       run_at,
@@ -58,6 +69,7 @@ type ClaimJobParams struct {
 }
 
 // The outer state check makes a lost race claim nothing (postgres re-checks it after waiting on the row lock), so no SKIP LOCKED and the same SQL runs on sqlite.
+// A disabled account's jobs wait where they are, and run once it's enabled again.
 func (q *Queries) ClaimJob(ctx context.Context, arg *ClaimJobParams) (*Job, error) {
 	row := q.db.QueryRow(ctx, claimJob, arg.LeaseUntil, arg.Now, arg.MaxAttempts)
 	var i Job
@@ -467,6 +479,15 @@ WHERE
   kind = $1
   AND state = 'queued'
   AND run_at <= $2
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      users
+    WHERE
+      users.id = jobs.user_id
+      AND users.disabled_at IS NOT NULL
+  )
 ORDER BY
   run_at
 LIMIT
@@ -478,7 +499,7 @@ type OldestDueJobParams struct {
 	RunAt pgtype.Timestamptz `json:"run_at"`
 }
 
-// When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late.
+// When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late, nor one waiting for its account to be enabled.
 func (q *Queries) OldestDueJob(ctx context.Context, arg *OldestDueJobParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, oldestDueJob, arg.Kind, arg.RunAt)
 	var run_at pgtype.Timestamptz
@@ -495,6 +516,15 @@ WHERE
   kind = $1
   AND state = 'running'
   AND lease_until < $2
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      users
+    WHERE
+      users.id = jobs.user_id
+      AND users.disabled_at IS NOT NULL
+  )
 ORDER BY
   lease_until
 LIMIT
@@ -506,7 +536,7 @@ type OldestExpiredLeaseParams struct {
 	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
 }
 
-// When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one.
+// When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one, unless its account is disabled.
 func (q *Queries) OldestExpiredLease(ctx context.Context, arg *OldestExpiredLeaseParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, oldestExpiredLease, arg.Kind, arg.LeaseUntil)
 	var lease_until pgtype.Timestamptz

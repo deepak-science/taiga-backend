@@ -562,3 +562,118 @@ func TestWeatherIsDroppedWhenTheSpanMoves(t *testing.T) {
 	_, err = m.WorkoutWeather(t.Context(), wo.ID, user)
 	assert.NoError(t, err, "an excluded workout keeps the weather it had")
 }
+
+func disable(t *testing.T, m models.Model, user *tokens.UserToken, disabled bool) {
+	t.Helper()
+	_, err := m.SetAccountDisabled(t.Context(), models.NewAdmins(nil), 0, user.ID, disabled, start)
+	require.NoError(t, err)
+}
+
+func TestADisabledAccountsWeatherWaitsUntilItIsEnabled(t *testing.T) {
+	w, c, fake, m, alice, aliceRun := weatherWorker(t)
+	repo := testsupport.NewFileRepo(t)
+	bob := createUser(t, m, "bob@example.com")
+	bobRun := upload(t, m, repo, bob, testsupport.EncodeFIT(t, start.Add(time.Hour), fourK))
+	drain(t, w)
+
+	c.advance(26 * time.Hour)
+	// A fetch queued for alice before she was disabled waits too.
+	require.NoError(t, m.EnqueueFetchWeather(t.Context(), aliceRun.ID, c.now(), alice))
+	disable(t, m, alice, true)
+	w.SweepWeather(t.Context())
+	drain(t, w)
+	require.Len(t, fake.Requests(), 1, "only bob's run is asked about")
+	_, err := m.WorkoutWeather(t.Context(), bobRun.ID, bob)
+	require.NoError(t, err)
+	_, err = m.WorkoutWeather(t.Context(), aliceRun.ID, alice)
+	assert.ErrorIs(t, err, models.ErrNoWeather)
+
+	c.advance(time.Hour)
+	w.SweepWeather(t.Context())
+	drain(t, w)
+	assert.Len(t, fake.Requests(), 1, "a sweep while she's disabled asks nothing")
+
+	disable(t, m, alice, false)
+	c.advance(time.Hour)
+	w.SweepWeather(t.Context())
+	drain(t, w)
+	assert.Len(t, fake.Requests(), 2, "alice's run is asked about once she's enabled")
+	_, err = m.WorkoutWeather(t.Context(), aliceRun.ID, alice)
+	assert.NoError(t, err)
+}
+
+func TestADisabledAccountsWeatherIsLeftOutOfTheSweep(t *testing.T) {
+	w, c, fake, m, alice, _ := weatherWorker(t)
+	drain(t, w)
+	disable(t, m, alice, true)
+	c.advance(25 * time.Hour)
+	w.SweepWeather(t.Context())
+	all, err := m.Jobs(t.Context(), models.JobQueued, 10, alice)
+	require.NoError(t, err)
+	assert.Empty(t, all, "nothing is queued for a disabled account")
+	drain(t, w)
+	assert.Empty(t, fake.Requests())
+}
+
+func TestADisabledAccountsReprocessingWaitsUntilItIsEnabled(t *testing.T) {
+	m, repo := testsupport.NewModel(t), testsupport.NewFileRepo(t)
+	alice := createUser(t, m, "alice@example.com")
+	wo := legacyWorkout(t, m, repo, alice, testsupport.EncodeFIT(t, start, fourK))
+	w, _ := newWorker(m, repo)
+	disable(t, m, alice, true)
+
+	n, err := m.EnqueueStaleWorkouts(t.Context(), start)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	found, err := w.RunOnce(t.Context())
+	require.NoError(t, err)
+	assert.False(t, found, "a disabled account's job isn't claimed")
+	got, err := m.Workout(t.Context(), wo.ID, alice)
+	require.NoError(t, err)
+	assert.NotEqual(t, workouts.ProcessorVersion, got.ProcessorVersion)
+
+	disable(t, m, alice, false)
+	drain(t, w)
+	got, err = m.Workout(t.Context(), wo.ID, alice)
+	require.NoError(t, err)
+	assert.Equal(t, workouts.ProcessorVersion, got.ProcessorVersion)
+}
+
+// disablingOnClaim is the model with an admin disabling the account of each job in the moment after the worker claims it.
+type disablingOnClaim struct {
+	models.Model
+	t *testing.T
+}
+
+func (d *disablingOnClaim) ClaimJob(ctx context.Context, now, leaseUntil time.Time) (*models.Job, error) {
+	job, err := d.Model.ClaimJob(ctx, now, leaseUntil)
+	if job != nil {
+		_, disableErr := d.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, job.UserID, true, now)
+		require.NoError(d.t, disableErr)
+	}
+	return job, err
+}
+
+func TestAWeatherFetchClaimedJustBeforeTheDisableAsksNothing(t *testing.T) {
+	w, c, fake, m, alice, wo := weatherWorker(t)
+	drain(t, w)
+	c.advance(25 * time.Hour)
+	require.NoError(t, m.EnqueueFetchWeather(t.Context(), wo.ID, c.now(), alice))
+
+	racing := jobs.NewWorker(&disablingOnClaim{Model: m, t: t}, testsupport.NewFileRepo(t))
+	racing.Weather, racing.Now = w.Weather, w.Now
+	found, err := racing.RunOnce(t.Context())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Empty(t, fake.Requests(), "the provider hears nothing for the disabled account")
+	done, err := m.Jobs(t.Context(), models.JobDone, 10, alice)
+	require.NoError(t, err)
+	require.NotEmpty(t, done, "the fetch finishes rather than retrying")
+	assert.Equal(t, models.JobFetchWeather, done[0].Kind)
+
+	disable(t, m, alice, false)
+	c.advance(time.Hour)
+	w.SweepWeather(t.Context())
+	drain(t, w)
+	assert.Len(t, fake.Requests(), 1, "the next sweep after enabling asks")
+}

@@ -110,6 +110,13 @@ func (m *storeModel) fetchSourceDetails(ctx context.Context, conn *SourceConnect
 	}
 	stored, unread, problem := 0, 0, ""
 	for _, row := range due {
+		// An account disabled while the sync ran stops before its next request; the rest are asked for after it's enabled.
+		if paused, err := accountDisabled(ctx, q, userToken.ID); err != nil || paused {
+			if err != nil && ctx.Err() != nil {
+				return stored, outOfTime(ctx), nil
+			}
+			return stored, "", err
+		}
 		detail, err := src.Detail(ctx, coros.Activity{ID: row.ExternalID, SportType: int(*row.SportType)})
 		switch {
 		case errors.Is(err, coros.ErrAuthorization):

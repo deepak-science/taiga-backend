@@ -44,6 +44,7 @@ The order is `weather.Sources`; M15 in [the roadmap archive](roadmap-archive.md)
 An hourly sweep queues a `fetch_weather` job for each workout that some source should have by now and doesn't, a hundred workouts per source at a time, newest first, so workouts from before weather was turned on fill in over a few hours.
 A source that has nothing for those hours yet is asked again on a later sweep.
 A fetch that keeps failing ends up dead under `GET /jobs?state=dead` and is left alone until `POST /jobs/{id}/retry`.
+A disabled account's workouts are left out of the sweep and its queued fetches wait, so nothing about them reaches the provider until it's enabled; the sweeps after that fill them in (`docs/admin.md`).
 
 ## What's kept
 

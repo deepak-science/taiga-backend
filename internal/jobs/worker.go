@@ -209,10 +209,16 @@ func (w *Worker) run(ctx context.Context, job *models.Job) error {
 		if w.Weather == nil {
 			return nil
 		}
+		if paused, err := w.accountPaused(ctx, job); paused || err != nil {
+			return err
+		}
 		return w.m.FetchWeather(ctx, *job.WorkoutID, w.Weather, w.Now(), user)
 	case models.JobSyncSource:
 		if w.Sources == nil {
 			return nil
+		}
+		if paused, err := w.accountPaused(ctx, job); paused || err != nil {
+			return err
 		}
 		_, err := w.Sources.Sync(ctx, w.fileRepo, user)
 		return err
@@ -224,6 +230,17 @@ func (w *Worker) run(ctx context.Context, job *models.Job) error {
 	default:
 		return fmt.Errorf("%w: %q", errUnknownKind, job.Kind)
 	}
+}
+
+// accountPaused says the job's account was disabled after ClaimJob picked the job up, so a job that would call out finishes without calling.
+// It isn't retried: that would spend its attempts and end dead, and the sweeps queue a fresh one once the account is enabled.
+func (w *Worker) accountPaused(ctx context.Context, job *models.Job) (bool, error) {
+	err := w.m.AccountEnabled(ctx, job.UserID)
+	if errors.Is(err, models.ErrAccountDisabled) {
+		log.Printf("jobs: job %d (%s) finished without running: its account was disabled after it was claimed", job.ID, job.Kind)
+		return true, nil
+	}
+	return false, err
 }
 
 // permanent errors would fail the same way on every retry.

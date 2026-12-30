@@ -58,8 +58,10 @@ SELECT
 FROM
   workouts
   JOIN workout_tracks ON workout_tracks.workout_id = workouts.id
+  JOIN users ON users.id = workouts.user_id
 WHERE
   workouts.end_time <= $2
+  AND users.disabled_at IS NULL
   AND NOT EXISTS (
     SELECT
       1
@@ -95,6 +97,7 @@ type EnqueueWeatherDueParams struct {
 
 // Every user's tracked workouts that ended by the cutoff and have no reading from the source, newest first.
 // One whose last fetch died waits for a retry through /jobs, so an outage doesn't queue it again every sweep; one with a fetch pending is left out so it doesn't use up the limit.
+// A disabled account's workouts are left out, so they neither reach the provider nor use up the limit; the sweeps after it's enabled pick them up.
 func (q *Queries) EnqueueWeatherDue(ctx context.Context, arg *EnqueueWeatherDueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, enqueueWeatherDue,
 		arg.RunAt,

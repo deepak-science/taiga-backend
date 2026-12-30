@@ -93,6 +93,7 @@ ON CONFLICT DO NOTHING;
 -- name: EnqueueWeatherDue :execrows
 -- Every user's tracked workouts that ended by the cutoff and have no reading from the source, newest first.
 -- One whose last fetch died waits for a retry through /jobs, so an outage doesn't queue it again every sweep; one with a fetch pending is left out so it doesn't use up the limit.
+-- A disabled account's workouts are left out, so they neither reach the provider nor use up the limit; the sweeps after it's enabled pick them up.
 INSERT INTO
   jobs (user_id, kind, workout_id, run_at)
 SELECT
@@ -103,8 +104,10 @@ SELECT
 FROM
   workouts
   JOIN workout_tracks ON workout_tracks.workout_id = workouts.id
+  JOIN users ON users.id = workouts.user_id
 WHERE
   workouts.end_time <= sqlc.arg(ended_by)
+  AND users.disabled_at IS NULL
   AND NOT EXISTS (
     SELECT
       1
