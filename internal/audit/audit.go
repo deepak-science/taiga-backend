@@ -109,7 +109,7 @@ func Note(ctx context.Context, f func(*Event)) {
 	}
 }
 
-// Middleware writes one line of the event for every request it serves, after the handler is done (or has panicked), with the status it answered.
+// Middleware writes one line of the event for every request it serves, after the handler is done, with the status it answered; a handler that panics is an error, with a 500 unless a status already went out.
 // The outcome is the handler's, through Note, or else read from the status (OutcomeOf); finish fills in what only the caller can read from the request, such as the signed-in user.
 func Middleware(event string, finish func(*http.Request, *Event)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -117,8 +117,17 @@ func Middleware(event string, finish func(*http.Request, *Event)) func(http.Hand
 			e := &Event{Event: event}
 			r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, e))
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			// Cleared once the handler returns; still set in the deferred func means it's panicking. Nothing recovers here, so the panic goes on to the server's Recoverer with its own stack.
+			panicked := true
 			defer func() {
 				e.Status = ww.Status()
+				if panicked {
+					// The client gets a 500 from the Recoverer, or, after a status already went out (an export's http.ErrAbortHandler), a cut connection: either way the call failed.
+					if e.Status == 0 {
+						e.Status = http.StatusInternalServerError
+					}
+					e.Outcome = Error
+				}
 				if e.Status == 0 {
 					e.Status = http.StatusOK
 				}
@@ -131,6 +140,7 @@ func Middleware(event string, finish func(*http.Request, *Event)) func(http.Hand
 				Log(r, *e)
 			}()
 			next.ServeHTTP(ww, r)
+			panicked = false
 		})
 	}
 }
