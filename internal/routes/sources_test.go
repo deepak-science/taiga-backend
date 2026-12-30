@@ -985,3 +985,72 @@ func TestASyncWithoutTheDetailToolStillImports(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, "[]", string(body))
 }
+
+func setDisabledAt(t *testing.T, m models.Model, user *tokens.UserToken, disabled bool, now time.Time) {
+	t.Helper()
+	_, err := m.SetAccountDisabled(t.Context(), models.NewAdmins(nil), 0, user.ID, disabled, now)
+	require.NoError(t, err)
+}
+
+func TestADisabledAccountsSyncsWaitUntilItIsEnabled(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice, bob := a.user("alice@example.com"), a.user("bob@example.com")
+	a.connect(alice)
+	a.connect(bob)
+	a.sync()
+	_, aliceUser := a.connection(alice)
+
+	// A sync alice asked for just before she was disabled stays queued, and so does nothing.
+	status, body := alice.post(fmt.Sprintf("/sources/%d/sync", a.sources(alice).Connections[0].ID))
+	require.Equal(t, http.StatusAccepted, status, string(body))
+	setDisabledAt(t, a.m, aliceUser, true, a.now)
+	_, lists, _, _, _ := a.fake.Counts()
+
+	a.fake.Add(a.run(1, time.Hour))
+	a.now = a.now.Add(time.Hour)
+	a.worker.SweepSources(t.Context())
+	a.sync()
+	_, listsAfter, _, _, _ := a.fake.Counts()
+	assert.Equal(t, lists+1, listsAfter, "only bob's connection asks COROS")
+	queued, err := a.m.Jobs(t.Context(), models.JobQueued, 10, aliceUser)
+	require.NoError(t, err)
+	require.Len(t, queued, 1, "alice's sync waits")
+	assert.Equal(t, models.JobSyncSource, queued[0].Kind)
+
+	// Another sweep while she's disabled queues nothing more and calls nobody.
+	a.now = a.now.Add(time.Hour)
+	a.worker.SweepSources(t.Context())
+	a.sync()
+	_, listsAfter, _, _, _ = a.fake.Counts()
+	assert.Equal(t, lists+2, listsAfter)
+
+	setDisabledAt(t, a.m, aliceUser, false, a.now)
+	a.now = a.now.Add(time.Hour)
+	a.worker.SweepSources(t.Context())
+	a.sync()
+	_, listsAfter, _, _, _ = a.fake.Counts()
+	assert.Equal(t, lists+4, listsAfter, "alice's sync runs again once she's enabled, beside bob's")
+	again := &apiClient{t: t, srv: a.srv, token: testsupport.SignIn(t, a.m, a.toker, aliceUser.ID, aliceUser.Email)}
+	assert.Len(t, a.workouts(again), 1, "the run from while she was disabled comes in")
+	queued, err = a.m.Jobs(t.Context(), models.JobQueued, 10, aliceUser)
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+}
+
+func TestACOROSLinkFinishedAfterTheDisableIsRefused(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	user, err := a.toker.DecodeTokenString(alice.token)
+	require.NoError(t, err)
+
+	browser, address := a.begin(alice)
+	setDisabledAt(t, a.m, user, true, a.now)
+	resp, err := browser.Get(address)
+	require.NoError(t, err)
+	assert.Equal(t, models.ErrAccountDisabled.Error(), a.landed(resp).Get("source_error"))
+	_, err = a.m.SourceConnectionByKind(t.Context(), coros.Kind, user)
+	assert.True(t, models.IsNotFound(err), "nothing was connected: %v", err)
+	all, err := a.m.Jobs(t.Context(), "", 10, user)
+	require.NoError(t, err)
+	assert.Empty(t, all, "and no sync was queued")
+}

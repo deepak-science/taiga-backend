@@ -114,9 +114,16 @@ func (m *storeModel) ReplaceSourceClient(ctx context.Context, id int32, was, reg
 
 // ConnectSource keeps the user's tokens for a source and queues its first sync.
 // A user already connected gets the new tokens and carries on from where their syncs had got to.
+// It's ErrAccountDisabled for a disabled account, since the link may have been started before the disable.
 func (m *storeModel) ConnectSource(ctx context.Context, kind string, clientID int32, credentials string, now time.Time, userToken *tokens.UserToken) (*SourceConnection, error) {
 	var conn *SourceConnection
 	err := m.store.InTx(ctx, func(q db.Querier) error {
+		if err := q.LockUser(ctx, userToken.ID); err != nil {
+			return err
+		}
+		if err := accountEnabled(ctx, q, userToken.ID); err != nil {
+			return err
+		}
 		var err error
 		conn, err = q.UpsertSourceConnection(ctx, &db.UpsertSourceConnectionParams{
 			UserID:      userToken.ID,

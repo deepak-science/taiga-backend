@@ -187,6 +187,10 @@ func (g *Manager) Finish(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return &ProviderError{Code: code}
 	}
 
+	// The link may have been started before an admin disabled the account; asked before COROS issues a grant, and again by ConnectSource under the account's lock.
+	if err := g.m.AccountEnabled(ctx, f.User); err != nil {
+		return err
+	}
 	row, err := g.m.SourceClientByID(ctx, f.Client)
 	if err != nil {
 		return err

@@ -278,8 +278,10 @@ SELECT
   $1
 FROM
   source_connections
+  JOIN users ON users.id = source_connections.user_id
 WHERE
   NOT source_connections.needs_reconnect
+  AND users.disabled_at IS NULL
   AND NOT EXISTS (
     SELECT
       1
@@ -294,6 +296,7 @@ ON CONFLICT DO NOTHING
 `
 
 // Every connection that can sync. One whose last sync died waits for a retry through /jobs or POST /sources/{id}/sync, so an outage doesn't leave a dead job every sweep.
+// A disabled account's connection waits until it's enabled; its first sync after catches up from synced_through, as after any gap.
 func (q *Queries) EnqueueSourceSyncsDue(ctx context.Context, runAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, enqueueSourceSyncsDue, runAt)
 	if err != nil {

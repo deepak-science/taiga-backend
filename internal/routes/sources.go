@@ -126,7 +126,7 @@ func sourceCallback(g *sources.Manager) http.HandlerFunc {
 func sourceMessage(err error) string {
 	var pe *sources.ProviderError
 	switch {
-	case errors.Is(err, sources.ErrFlow):
+	case errors.Is(err, sources.ErrFlow), errors.Is(err, models.ErrAccountDisabled):
 		return err.Error()
 	case errors.As(err, &pe) && pe.Code == "access_denied":
 		return "COROS wasn't connected: access was declined there"

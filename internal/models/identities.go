@@ -108,8 +108,16 @@ func (m *storeModel) SignInWithIdentity(ctx context.Context, id Identity, policy
 }
 
 // LinkIdentity lets the identity sign in to the user's account; linking one already on it is a no-op.
+// It's ErrAccountDisabled for a disabled account, since the link may have been started before the disable.
 func (m *storeModel) LinkIdentity(ctx context.Context, id Identity, userToken *tokens.UserToken) error {
 	return m.store.InTx(ctx, func(q db.Querier) error {
+		// Locked as SetAccountDisabled locks it, so a disable can't land between the check and the link.
+		if err := q.LockUser(ctx, userToken.ID); err != nil {
+			return err
+		}
+		if err := accountEnabled(ctx, q, userToken.ID); err != nil {
+			return err
+		}
 		found, err := q.GetIdentityUser(ctx, &db.GetIdentityUserParams{Issuer: id.Issuer, Subject: id.Subject})
 		if err == nil {
 			if found.ID == userToken.ID {

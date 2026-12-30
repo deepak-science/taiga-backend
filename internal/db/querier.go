@@ -15,6 +15,7 @@ type Querier interface {
 	AddWorkoutRoute(ctx context.Context, arg *AddWorkoutRouteParams) error
 	ApproveDeviceAuthorization(ctx context.Context, arg *ApproveDeviceAuthorizationParams) (int64, error)
 	// The outer state check makes a lost race claim nothing (postgres re-checks it after waiting on the row lock), so no SKIP LOCKED and the same SQL runs on sqlite.
+	// A disabled account's jobs wait where they are, and run once it's enabled again.
 	ClaimJob(ctx context.Context, arg *ClaimJobParams) (*Job, error)
 	// SQLite doesn't enforce ON DELETE SET NULL without a per-connection pragma, so a deleted workout clears itself.
 	ClearRouteRepresentative(ctx context.Context, arg *ClearRouteRepresentativeParams) error
@@ -109,6 +110,7 @@ type Querier interface {
 	EnqueueFetchWeather(ctx context.Context, arg *EnqueueFetchWeatherParams) error
 	EnqueueProcessWorkout(ctx context.Context, arg *EnqueueProcessWorkoutParams) error
 	// Every connection that can sync. One whose last sync died waits for a retry through /jobs or POST /sources/{id}/sync, so an outage doesn't leave a dead job every sweep.
+	// A disabled account's connection waits until it's enabled; its first sync after catches up from synced_through, as after any gap.
 	EnqueueSourceSyncsDue(ctx context.Context, runAt pgtype.Timestamptz) (int64, error)
 	// Every user's file-backed workouts not built by the current processor; one already queued is skipped by idx_jobs_pending.
 	EnqueueStaleWorkouts(ctx context.Context, arg *EnqueueStaleWorkoutsParams) (int64, error)
@@ -117,6 +119,7 @@ type Querier interface {
 	EnqueueUserWorkouts(ctx context.Context, arg *EnqueueUserWorkoutsParams) (int64, error)
 	// Every user's tracked workouts that ended by the cutoff and have no reading from the source, newest first.
 	// One whose last fetch died waits for a retry through /jobs, so an outage doesn't queue it again every sweep; one with a fetch pending is left out so it doesn't use up the limit.
+	// A disabled account's workouts are left out, so they neither reach the provider nor use up the limit; the sweeps after it's enabled pick them up.
 	EnqueueWeatherDue(ctx context.Context, arg *EnqueueWeatherDueParams) (int64, error)
 	// Only while the connection still has the failed sync's tokens: a fault from before connecting again isn't the new connection's.
 	FailSourceSync(ctx context.Context, arg *FailSourceSyncParams) (int64, error)
@@ -254,9 +257,9 @@ type Querier interface {
 	// The most files any one user has had issued since then, which is how close the busiest is to the daily limit.
 	MaxSourceFilesSince(ctx context.Context, arg *MaxSourceFilesSinceParams) (int32, error)
 	MoveWorkoutRoutes(ctx context.Context, arg *MoveWorkoutRoutesParams) error
-	// When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late.
+	// When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late, nor one waiting for its account to be enabled.
 	OldestDueJob(ctx context.Context, arg *OldestDueJobParams) (pgtype.Timestamptz, error)
-	// When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one.
+	// When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one, unless its account is disabled.
 	OldestExpiredLease(ctx context.Context, arg *OldestExpiredLeaseParams) (pgtype.Timestamptz, error)
 	RecordSourceFileRequest(ctx context.Context, arg *RecordSourceFileRequestParams) error
 	RenameRoute(ctx context.Context, arg *RenameRouteParams) (*Route, error)

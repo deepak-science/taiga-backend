@@ -29,6 +29,15 @@ func accountEnabled(ctx context.Context, q db.Querier, userID int32) error {
 	return nil
 }
 
+// AccountEnabled is ErrAccountDisabled once an admin has disabled the account, for a flow started before then that is about to call out for it.
+func (m *storeModel) AccountEnabled(ctx context.Context, userID int32) error {
+	q, err := m.store.GetQuerier()
+	if err != nil {
+		return err
+	}
+	return accountEnabled(ctx, q, userID)
+}
+
 // AccountState is whether an account is disabled, and what disabling it ended.
 type AccountState struct {
 	ID int32 `json:"id"`
