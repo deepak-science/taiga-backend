@@ -23,7 +23,7 @@ The role is read from the database on every admin request, not carried in the to
 
 ## The routes
 
-All behind a JWT, and `404` for anyone without the role, so the surface doesn't show. Every admin request is logged with who made it, by user id, and the route it asked for: the pattern, never the path's ids, the query or the email (`admin: user 1 POST /admin/jobs/{id}/retry`). Every request, admin or not, gets one line from the request log: method, route pattern, status, duration and client IP (`GET /workouts/{id}/series 200 1.2ms client_ip=203.0.113.9`; the peer's address unless `app.trusted_proxies` lists it, `docs/public-exposure-design.md`), never the URL or its query (the OIDC callback's `code` and `state` are in it). A request turned away before its route matched logs the pattern as far as chi got (`GET /workouts/* 401`). An authenticated request is also logged at debug, by user id and token kind; no log line carries an email, a token or its claims. `GET /health` answers `unhealthy` without the database's error, which goes to the log.
+All behind a JWT, and `404` for anyone without the role, so the surface doesn't show. Every request under `/admin`, let in or turned away, writes an `audit:` line with who made it, by user id, the route it asked for (the pattern, never the path's ids, the query or the email), the account it acted on and its outcome (see "The audit trail"). Every request, admin or not, gets one line from the request log: method, route pattern, status, duration and client IP (`GET /workouts/{id}/series 200 1.2ms client_ip=203.0.113.9`; the peer's address unless `app.trusted_proxies` lists it, `docs/public-exposure-design.md`), never the URL or its query (the OIDC callback's `code` and `state` are in it). A request turned away before its route matched logs the pattern as far as chi got (`GET /workouts/* 401`). An authenticated request is also logged at debug, by user id and token kind; no log line carries an email, a token or its claims. `GET /health` answers `unhealthy` without the database's error, which goes to the log.
 
 - `GET /auth/me` (any signed-in user) - `{id, email, display_name, admin}`; `admin` tells the frontend whether to show the admin link, while the `404` is what keeps others out
 - `GET /admin/deployment` - `{build: {version, commit, date}, processor_version, workouts_behind, accounts, workouts, files, files_without_workout, files_without_workout_by_reason: {reason: files}, migration_version, migration_dirty, features: {registration_open, password_login, oidc_providers, weather, sources, metrics}, queue: {jobs: [{kind, state, jobs}], oldest_due_seconds: {kind: s}, connections: [{kind, state, connections}]}}`.
@@ -53,6 +53,26 @@ A disabled account keeps everything it has (workouts, files, stretches, routes, 
 `admin -disable <email>` and `admin -enable <email>` do the same from inside the deployment, acting for no account, so only the last-admin rule applies there. A deployment's backup keeps `disabled_at`, and a restore keeps the account disabled (`docs/backup.md`).
 
 The hourly COROS sync and the weather sweep still run for a disabled account. Disabling stops sign-in and leaves its data and background work alone.
+
+## The audit trail
+
+Sign-ins, sessions, linked identities, export, import and every admin call each write one line to the log, `audit: ` and a JSON object (`internal/audit`):
+
+```
+audit: {"event":"sign_in","method":"password","outcome":"failure","http_method":"POST","route":"/auth/tokens","client_ip":"203.0.113.9"}
+audit: {"event":"account_disable","outcome":"success","user_id":1,"target_user_id":7,"http_method":"POST","route":"/admin/accounts/{userid}/disable","status":200,"client_ip":"203.0.113.9"}
+```
+
+The fields are fixed, and none of them holds what a client sent: no email, password, token, refresh token, device or user code, claim, URL or query.
+
+- `event`: `sign_in`, `register`, `session_create` (`POST /auth/sessions`), `session_revoke` (`DELETE /auth/sessions/{id}`), `sign_out` (`DELETE /auth/session`, or a CLI's `POST /auth/tokens/revoke`), `device_approve`, `device_deny`, `identity_link` (a provider's callback after linking), `identity_unlink`, `export`, `import`, and for every request under `/admin`, `admin`, or the call's own name where it has one: `account_create`, `sessions_end`, `account_disable`, `account_enable`
+- `method`: for `sign_in`, `password`, `oidc` (with `provider`, the configured name), `device` (a CLI's poll that got its grant or ended the sign-in; one still waiting, `authorization_pending` or `slow_down`, writes nothing) or `refresh`
+- `outcome`: `success`; `failure` (a wrong password, a spent or unknown refresh token or device code, a provider error, signup closed, an archive that won't read); `denied` (a disabled account, a CLI sign-in the user turned away, a non-admin under `/admin`, any `401` or `403`); `error` (the server failed, or an export was cut off partway)
+- `user_id`: the account acting or signing in, left out when it isn't known: a wrong password says nothing about whose account the email is, and a refresh token or `POST /auth/tokens/revoke` that fails names no one
+- `target_user_id`: the account an admin call acted on; `session_id`: the session made, revoked or signed out of
+- `http_method`, `route` (chi's pattern, as the request log has it; a non-admin turned away from `/admin` is under `/admin/*`, since the gate answers before the sub-router matches), `status` (for the lines written after the handler: every one but `sign_in` and `identity_link`), and `client_ip` (`clientip.FromRequest`, so the proxy's own until `app.trusted_proxies` lists it)
+
+Each sign-in line also counts in `taiga_auth_attempts_total{method,outcome}` (`docs/metrics.md`), which has no per-user label: an alert watches the counter, and the lines say who. The admin command line (`admin -grant`, `-disable` and the rest) runs inside the deployment, not through the API, and writes no audit line. Lines go to the server's log with everything else, kept as long as it is; a table the account page can show ("recent sign-ins", ROADMAP M20 item 21) can follow.
 
 ## Failed, panicked and dead jobs
 

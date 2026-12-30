@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"gitea.deepak.science/deepak/taiga/internal/audit"
 	"gitea.deepak.science/deepak/taiga/internal/coros"
-	"gitea.deepak.science/deepak/taiga/internal/metrics"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"github.com/go-chi/chi/v5"
@@ -47,13 +47,13 @@ const adminJobListLimit = 200
 
 func newAdminRouter(m models.Model, o options) http.Handler {
 	router := chi.NewRouter()
-	router.Use(adminOnly(m, o.admins))
+	router.Use(audited("admin"), adminOnly(m, o.admins))
 	router.Get("/deployment", getDeployment(m, o))
 	router.Get("/accounts", getAdminAccounts(m, o.admins))
-	router.Post("/accounts", postAdminAccount(m))
-	router.Delete("/accounts/{userid}/sessions", deleteAdminSessions(m))
-	router.Post("/accounts/{userid}/disable", setAccountDisabled(m, o.admins, true))
-	router.Post("/accounts/{userid}/enable", setAccountDisabled(m, o.admins, false))
+	router.With(auditAs("account_create")).Post("/accounts", postAdminAccount(m))
+	router.With(auditAs("sessions_end")).Delete("/accounts/{userid}/sessions", deleteAdminSessions(m))
+	router.With(auditAs("account_disable")).Post("/accounts/{userid}/disable", setAccountDisabled(m, o.admins, true))
+	router.With(auditAs("account_enable")).Post("/accounts/{userid}/enable", setAccountDisabled(m, o.admins, false))
 	router.Get("/jobs", getAdminJobs(m))
 	router.Post("/jobs/{jobid}/retry", retryAdminJob(m))
 	router.Delete("/jobs/{jobid}", dropAdminJob(m))
@@ -62,13 +62,14 @@ func newAdminRouter(m models.Model, o options) http.Handler {
 	return router
 }
 
-// adminOnly answers 404 to anyone without the role, so the surface doesn't show, and logs every admin request with who made it: the account id and the route pattern, never the path's ids or the query.
-// The role is read from the database each time, not the token, so revoking it works at once.
+// adminOnly answers 404 to anyone without the role, so the surface doesn't show; the role is read from the database each time, not the token, so revoking it works at once.
+// Every request under /admin, let in or not, is an audit line (audited("admin"), mounted before this): who made it, the route pattern, the account it acted on and the status, never the path's ids, the query or an email.
 func adminOnly(m models.Model, admins models.Admins) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userToken, err := tokens.UserTokenFromContext(r.Context())
 			if err != nil {
+				audit.Note(r.Context(), func(e *audit.Event) { e.Outcome = audit.Denied })
 				notFoundHandler(w, r)
 				return
 			}
@@ -78,12 +79,19 @@ func adminOnly(m models.Model, admins models.Admins) func(http.Handler) http.Han
 				return
 			}
 			if !ok {
+				audit.Note(r.Context(), func(e *audit.Event) { e.Outcome = audit.Denied })
 				notFoundHandler(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
-			// After serving, since the route pattern is only whole once the sub-router has matched.
-			log.Printf("admin: user %d %s %s", userToken.ID, r.Method, metrics.Route(r))
+			// After serving, since the sub-router's path parameters are only there once it has matched.
+			if id, err := strconv.ParseInt(chi.URLParam(r, "userid"), 10, 32); err == nil && id > 0 {
+				audit.Note(r.Context(), func(e *audit.Event) {
+					if e.TargetUserID == 0 {
+						e.TargetUserID = int32(id)
+					}
+				})
+			}
 		})
 	}
 }
@@ -258,7 +266,7 @@ func postAdminAccount(m models.Model) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		log.Printf("admin: created user %d", created.Id)
+		audit.Note(r.Context(), func(e *audit.Event) { e.TargetUserID = created.Id })
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, created)

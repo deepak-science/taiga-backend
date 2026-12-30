@@ -35,7 +35,11 @@ This is the taiga API: upload FIT files (or Endomondo export JSON, or TCX such a
 
 - **internal/clientip**: The address a request came from (`docs/public-exposure-design.md`)
   - The peer's, unless `app.trusted_proxies` lists it; then the rightmost `X-Forwarded-For` entry it doesn't list (the peer again if every hop is trusted or an entry won't parse). `X-Real-IP` is never read
-  - `Resolver.Middleware` runs first in the server and puts it in the context; `clientip.FromRequest` is what the request log's `client_ip=`, the sign-in rate limits and later the audit trail read
+  - `Resolver.Middleware` runs first in the server and puts it in the context; `clientip.FromRequest` is what the request log's `client_ip=`, the sign-in rate limits and the audit trail read
+
+- **internal/audit**: The audit trail (`docs/admin.md`, "The audit trail")
+  - One `audit: {...}` JSON line (`audit.Event`'s fixed fields: event, method, outcome, user and target ids, session id, route pattern, status, client IP; never an email, token, URL or query) for sign-ins, sessions, identities, export, import and every `/admin` call
+  - `audit.SignIn` from the sign-in handlers, which also counts `taiga_auth_attempts_total{method,outcome}`; `routes.audited(event)` (`audit.Middleware`) for the rest, writing after the handler with the status, which `audit.Note` lets a handler add to; `testsupport.CaptureAudit` reads them in tests
 
 - **internal/ratelimit**: In-memory token buckets for the sign-in endpoints (`docs/rate-limits.md`)
   - `Limiter.Allow(key)` per client IP (or hashed email); idle buckets dropped, at most `auth.rate_limits.max_keys`, least recently used out first
@@ -435,7 +439,7 @@ sources:
 
 ### Admin API (requires JWT token and the admin role; `docs/admin.md`)
 - `GET /auth/me` (any signed-in user) - `{id, email, display_name, admin}`, so the frontend knows whether to show the admin link
-- Everything under `/admin` answers `404` without the role, which is read from the database on each request (`users.is_admin`, or a verified email `auth.admins` lists), and logs who made it. It shows counts, states and errors, never an account's workouts, files or tokens
+- Everything under `/admin` answers `404` without the role, which is read from the database on each request (`users.is_admin`, or a verified email `auth.admins` lists), and writes an `audit:` line for each request, admin or not (`docs/admin.md`, "The audit trail"). It shows counts, states and errors, never an account's workouts, files or tokens
 - `POST /admin/accounts/{id}/disable` - `{id, disabled_at, ended_sessions}`: ends every session the account has and refuses its sign-ins until `POST /admin/accounts/{id}/enable` (`{id, disabled_at: null, ended_sessions: 0}`); its data stays. The token check reads `users.disabled_at` with the session (`GetLiveSession`), and every way of starting a session asks first (`models.ErrAccountDisabled`: a password sign-in is `403` once the password checks out, a provider's lands with the error, a refresh is `invalid_grant`, a pending device grant `access_denied`). `404` for an unknown account, `409` for the admin's own or the last enabled admin; `GET /admin/accounts` carries `disabled_at`
 - `GET /admin/deployment` (build, processor and migration versions, workouts behind, totals, `files_without_workout` and `files_without_workout_by_reason` (counts by `parse_failure`, `unknown` for none recorded), features, and the queue from `models.MetricsSnapshot`), `GET /admin/accounts` and `POST /admin/accounts`, `DELETE /admin/accounts/{id}/sessions`, `GET /admin/jobs?state=&kind=&user_id=`, `POST /admin/jobs/{id}/retry`, `DELETE /admin/jobs/{id}`, `POST /admin/reprocess` (`{"user_id": N}`, or null for everyone), `GET /admin/sources`
 

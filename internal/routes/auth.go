@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"gitea.deepak.science/deepak/taiga/internal/audit"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/oidc"
 	"gitea.deepak.science/deepak/taiga/internal/ratelimit"
@@ -26,7 +27,7 @@ func newAuthRouter(m models.Model, tok tokens.Toker, o options) http.Handler {
 		router.Post("/register", passwordLoginOff)
 		router.Post("/tokens", passwordLoginOff)
 	case o.registrationOpen:
-		router.Post("/register", postUser(m))
+		router.With(audited("register")).Post("/register", postUser(m))
 		router.With(limitByIP(o.limits.LoginIP)).Post("/tokens", createTokenFunc(m, tok, o.limits.LoginEmail))
 	default:
 		router.Post("/register", registrationClosed)
@@ -41,7 +42,7 @@ func newAuthRouter(m models.Model, tok tokens.Toker, o options) http.Handler {
 		r.Get("/me", getMe(m, o.admins))
 		r.Get("/identities", getIdentities(m, o))
 		r.Post("/identities/{provider}", linkIdentity(o.oidc))
-		r.Delete("/identities/{identityid}", unlinkIdentity(m, o))
+		r.With(audited("identity_unlink")).Delete("/identities/{identityid}", unlinkIdentity(m, o))
 		mountDeviceApproval(r, m)
 	})
 	return router
@@ -109,6 +110,23 @@ func signInMessage(p *oidc.Provider, err error) string {
 	return "signing in with " + p.DisplayName + " failed; try again"
 }
 
+// signInOutcome is the audit outcome of a failed sign-in or link: a disabled account is denied, an error signInMessage shows the user is a failure, anything else the server's error.
+func signInOutcome(err error) string {
+	if errors.Is(err, models.ErrAccountDisabled) {
+		return audit.Denied
+	}
+	var pe *oidc.ProviderError
+	if errors.As(err, &pe) {
+		return audit.Failure
+	}
+	for _, known := range signInErrors {
+		if errors.Is(err, known) {
+			return audit.Failure
+		}
+	}
+	return audit.Error
+}
+
 // oidcCallback finishes a provider sign-in or link and sends the browser back to the frontend: to #/login/callback with a token (in the fragment, which browsers don't send to servers or write to logs) or an error, or to #/account after linking.
 func oidcCallback(m models.Model, tok tokens.Toker, reg *oidc.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -122,33 +140,40 @@ func oidcCallback(m models.Model, tok tokens.Toker, reg *oidc.Registry) http.Han
 		}
 		res, err := reg.Finish(r.Context(), w, r, p)
 		if err != nil {
+			// Whether it was a sign-in or a link is in the flow cookie that didn't check out, so it counts as a sign-in.
+			audit.SignIn(r, audit.OIDC, p.Name, signInOutcome(err), 0)
 			back("login/callback", url.Values{"error": {signInMessage(p, err)}})
 			return
 		}
 		id := models.Identity(res.Identity)
 
 		if res.LinkUser != 0 {
+			link := audit.Event{Event: "identity_link", Provider: p.Name, Outcome: audit.Success, UserID: res.LinkUser}
 			if err := m.LinkIdentity(r.Context(), id, &tokens.UserToken{ID: res.LinkUser}); err != nil {
+				link.Outcome = signInOutcome(err)
+				audit.Log(r, link)
 				back("account", url.Values{"error": {signInMessage(p, err)}})
 				return
 			}
-			log.Printf("Linked %s identity to user %d", p.Name, res.LinkUser)
+			audit.Log(r, link)
 			back("account", url.Values{"linked": {p.Name}})
 			return
 		}
 
 		user, err := m.SignInWithIdentity(r.Context(), id, models.SignInPolicy{AllowSignup: p.AllowSignup, LinkByVerifiedEmail: p.LinkByVerifiedEmail})
 		if err != nil {
+			audit.SignIn(r, audit.OIDC, p.Name, signInOutcome(err), 0)
 			back("login/callback", url.Values{"error": {signInMessage(p, err)}})
 			return
 		}
 		token, err := browserToken(r.Context(), m, tok, user.ID, user.Email)
 		if err != nil {
+			audit.SignIn(r, audit.OIDC, p.Name, signInOutcome(err), user.ID)
 			back("login/callback", url.Values{"error": {signInMessage(p, err)}})
 			return
 		}
 		noteSeen(r.Context(), m, user.ID)
-		log.Printf("Issued token for user %d through %s", user.ID, p.Name)
+		audit.SignIn(r, audit.OIDC, p.Name, audit.Success, user.ID)
 		back("login/callback", url.Values{"token": {token}})
 	}
 }
@@ -282,7 +307,7 @@ func postUser(m models.Model) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		log.Printf("created user %d", createUserResponse.Id)
+		audit.Note(ctx, func(e *audit.Event) { e.UserID = createUserResponse.Id })
 
 		w.WriteHeader(http.StatusCreated)
 		w.Header().Add("Content-Type", "application/json")
@@ -327,27 +352,32 @@ func createTokenFunc(m models.Model, tok tokens.Toker, byEmail *ratelimit.Limite
 
 		user, err := m.VerifyUserByEmailPassword(ctx, creds.Email, creds.Password)
 		if errors.Is(err, models.ErrInvalidLogin) {
+			// No user id: the account the email names, if any, isn't said, and the email never goes in the log.
+			audit.SignIn(r, audit.Password, "", audit.Failure, 0)
 			unauthorizedHandler(w, r)
 			return
 		}
 		if err != nil {
+			audit.SignIn(r, audit.Password, "", audit.Error, 0)
 			serverError(w, err)
 			return
 		}
 		token, err := browserToken(ctx, m, tok, user.ID, user.Email)
 		if errors.Is(err, models.ErrAccountDisabled) {
 			// Only after the password checked out, so the answer says nothing about an account to someone without it.
+			audit.SignIn(r, audit.Password, "", audit.Denied, user.ID)
 			accountDisabled(w)
 			return
 		}
 		if err != nil {
+			audit.SignIn(r, audit.Password, "", audit.Error, user.ID)
 			log.Printf("Failed to encode user: %v", err)
 			serverError(w, err)
 			return
 		}
 
 		noteSeen(ctx, m, user.ID)
-		log.Printf("Issued token for user %d", user.ID)
+		audit.SignIn(r, audit.Password, "", audit.Success, user.ID)
 		w.Header().Add("Content-Type", "application/json")
 
 		response := &createdToken{Token: token}
