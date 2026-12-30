@@ -59,6 +59,11 @@ func (m *storeModel) matchSourceHistory(ctx context.Context, conn *SourceConnect
 		latest := newest[0].StartTime.Time
 		to := latest.Add(sourceMatchTolerance)
 		width := sourceWindow
+		// Asked before each list, as SyncSource asks before its own: an account disabled while the sync ran stops here.
+		// The cursor is already saved, so nothing is lost; the next sync after it's enabled searches again.
+		if paused, err := accountDisabled(ctx, q, userToken.ID); err != nil || paused {
+			return matched, "", err
+		}
 		activities, err := src.List(ctx, to.Add(-width), to)
 		lists++
 		// More in the window than one list holds: a shorter one, which still ends at the workout being looked for.
@@ -68,6 +73,9 @@ func (m *storeModel) matchSourceHistory(ctx context.Context, conn *SourceConnect
 				return matched, problem, nil
 			}
 			width /= 2
+			if paused, err := accountDisabled(ctx, q, userToken.ID); err != nil || paused {
+				return matched, "", err
+			}
 			activities, err = src.List(ctx, to.Add(-width), to)
 			lists++
 		}

@@ -214,3 +214,52 @@ func TestAnOldRunFromACOROSFileWithNoProductNameIsFound(t *testing.T) {
 	status, _ := alice.corosFigures(id)
 	assert.Equal(t, http.StatusOK, status)
 }
+
+func TestASyncDisabledAfterItsLastFileAsksNoHistoryOrFigures(t *testing.T) {
+	a := newSourcesAPI(t)
+	alice := a.user("alice@example.com")
+	a.connect(alice)
+	a.sync()
+	// A run uploaded by hand, which the history search would list COROS's month for.
+	old, _ := a.old(1, 300*24*time.Hour)
+	alice.uploadWorkout(old)
+	conn, user := a.connection(alice)
+
+	fresh := a.run(2, time.Hour)
+	disabled, listsAfter, detailsAfter := false, 0, 0
+	src := &stubSource{
+		list: func(from, to time.Time) ([]coros.Activity, error) {
+			if disabled {
+				listsAfter++
+			}
+			return []coros.Activity{{ID: fresh.ID, SportType: 100, Start: fresh.Start}}, nil
+		},
+		files: func(coros.Activity) ([][]byte, error) {
+			// The admin disables the account while the last file comes in.
+			setDisabledAt(t, a.m, user, true, a.now)
+			disabled = true
+			return [][]byte{fresh.File}, nil
+		},
+		detail: func(context.Context, coros.Activity) (*coros.Detail, error) {
+			if disabled {
+				detailsAfter++
+			}
+			return &coros.Detail{Reply: "Activity Details"}, nil
+		},
+	}
+	res, err := a.m.SyncSource(t.Context(), conn, src, testsupport.NewFileRepo(t), a.now, user)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Imported, "the file already fetched is kept")
+	assert.Zero(t, listsAfter, "no history is listed after the disable")
+	assert.Zero(t, detailsAfter, "no figures are asked for after the disable")
+	assert.Zero(t, res.Matched)
+	assert.Zero(t, res.Detailed)
+
+	// Once enabled, the next sync asks for both.
+	setDisabledAt(t, a.m, user, false, a.now)
+	disabled = true
+	_, err = a.m.SyncSource(t.Context(), conn, src, testsupport.NewFileRepo(t), a.now, user)
+	require.NoError(t, err)
+	assert.Positive(t, listsAfter, "COROS is listed again")
+	assert.Positive(t, detailsAfter, "the figures are asked for")
+}
