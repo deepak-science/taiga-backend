@@ -108,3 +108,51 @@ func nonZero(m map[[2]string]int64) map[[2]string]int64 {
 	}
 	return out
 }
+
+func TestADisabledAccountsJobsWaitAndAreNotLate(t *testing.T) {
+	ctx := context.Background()
+	m := testsupport.NewModel(t)
+	alice := createUser(t, m, "alice@example.com")
+	bob := createUser(t, m, "bob@example.com")
+	t0 := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, m.EnqueueDetectRoutes(ctx, t0, alice))
+	// Alice's job is claimed by a worker that then vanishes, so its lease runs out at t0+1m.
+	job, err := m.ClaimJob(ctx, t0, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, alice.ID, job.UserID)
+	require.NoError(t, m.EnqueueSyncSource(ctx, t0, alice))
+	_, err = m.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, alice.ID, true, t0)
+	require.NoError(t, err)
+	require.NoError(t, m.EnqueueDetectRoutes(ctx, t0.Add(5*time.Minute), bob))
+
+	later := t0.Add(time.Hour)
+	snap, err := m.MetricsSnapshot(ctx, later)
+	require.NoError(t, err)
+	assert.Equal(t, 55*time.Minute, snap.OldestDue[models.JobDetectRoutes], "bob's job is late; alice's lapsed lease isn't")
+	assert.Equal(t, time.Duration(0), snap.OldestDue[models.JobSyncSource], "alice's sync isn't late while she's disabled")
+
+	job, err = m.ClaimJob(ctx, later, later.Add(time.Minute))
+	require.NoError(t, err)
+	require.NotNil(t, job)
+	assert.Equal(t, bob.ID, job.UserID, "only bob's job is claimed")
+	require.NoError(t, m.FinishJob(ctx, job.ID, later))
+	job, err = m.ClaimJob(ctx, later, later.Add(time.Minute))
+	require.NoError(t, err)
+	assert.Nil(t, job, "alice's jobs wait")
+
+	_, err = m.SetAccountDisabled(ctx, models.NewAdmins(nil), 0, alice.ID, false, later)
+	require.NoError(t, err)
+	kinds := map[string]bool{}
+	for {
+		job, err := m.ClaimJob(ctx, later, later.Add(time.Minute))
+		require.NoError(t, err)
+		if job == nil {
+			break
+		}
+		assert.Equal(t, alice.ID, job.UserID)
+		kinds[job.Kind] = true
+		require.NoError(t, m.FinishJob(ctx, job.ID, later))
+	}
+	assert.Equal(t, map[string]bool{models.JobDetectRoutes: true, models.JobSyncSource: true}, kinds, "both of alice's jobs run once she's enabled")
+}

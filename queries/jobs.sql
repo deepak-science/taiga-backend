@@ -31,6 +31,7 @@ ON CONFLICT DO NOTHING;
 
 -- name: ClaimJob :one
 -- The outer state check makes a lost race claim nothing (postgres re-checks it after waiting on the row lock), so no SKIP LOCKED and the same SQL runs on sqlite.
+-- A disabled account's jobs wait where they are, and run once it's enabled again.
 UPDATE jobs
 SET
   state = 'running',
@@ -45,13 +46,24 @@ WHERE
       jobs AS due
     WHERE
       (
-        state = 'queued'
-        AND run_at <= sqlc.arg(now)
+        (
+          state = 'queued'
+          AND run_at <= sqlc.arg(now)
+        )
+        OR (
+          state = 'running'
+          AND lease_until < sqlc.arg(now)
+          AND due.attempts < sqlc.arg(max_attempts)
+        )
       )
-      OR (
-        state = 'running'
-        AND lease_until < sqlc.arg(now)
-        AND due.attempts < sqlc.arg(max_attempts)
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          users
+        WHERE
+          users.id = due.user_id
+          AND users.disabled_at IS NOT NULL
       )
     ORDER BY
       run_at,
@@ -207,7 +219,7 @@ GROUP BY
   state;
 
 -- name: OldestDueJob :one
--- When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late.
+-- When the longest-waiting job of a kind that could run now became due; one waiting out a retry's backoff isn't late, nor one waiting for its account to be enabled.
 SELECT
   run_at
 FROM
@@ -216,13 +228,22 @@ WHERE
   kind = $1
   AND state = 'queued'
   AND run_at <= $2
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      users
+    WHERE
+      users.id = jobs.user_id
+      AND users.disabled_at IS NOT NULL
+  )
 ORDER BY
   run_at
 LIMIT
   1;
 
 -- name: OldestExpiredLease :one
--- When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one.
+-- When the longest-lapsed lease of a running job of a kind ran out; ClaimJob takes such a job again, so it's as due as a queued one, unless its account is disabled.
 SELECT
   lease_until
 FROM
@@ -231,6 +252,15 @@ WHERE
   kind = $1
   AND state = 'running'
   AND lease_until < $2
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      users
+    WHERE
+      users.id = jobs.user_id
+      AND users.disabled_at IS NOT NULL
+  )
 ORDER BY
   lease_until
 LIMIT

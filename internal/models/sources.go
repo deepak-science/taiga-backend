@@ -61,6 +61,8 @@ type SyncResult struct {
 	Waiting int
 	// Files is how many files the source issued links for, each counting against its daily limit.
 	Files int
+	// Paused says the account was disabled while the sync ran, so it stopped before its next call to the source and held its cursor there.
+	Paused bool
 	// LimitReached says the sync stopped at the source's daily limit on files.
 	LimitReached bool
 	// Detailed is how many workouts got the source's own figures.
@@ -114,9 +116,16 @@ func (m *storeModel) ReplaceSourceClient(ctx context.Context, id int32, was, reg
 
 // ConnectSource keeps the user's tokens for a source and queues its first sync.
 // A user already connected gets the new tokens and carries on from where their syncs had got to.
+// It's ErrAccountDisabled for a disabled account, since the link may have been started before the disable.
 func (m *storeModel) ConnectSource(ctx context.Context, kind string, clientID int32, credentials string, now time.Time, userToken *tokens.UserToken) (*SourceConnection, error) {
 	var conn *SourceConnection
 	err := m.store.InTx(ctx, func(q db.Querier) error {
+		if err := q.LockUser(ctx, userToken.ID); err != nil {
+			return err
+		}
+		if err := accountEnabled(ctx, q, userToken.ID); err != nil {
+			return err
+		}
 		var err error
 		conn, err = q.UpsertSourceConnection(ctx, &db.UpsertSourceConnectionParams{
 			UserID:      userToken.ID,
@@ -300,6 +309,19 @@ windows:
 		if end.After(now) {
 			end = now
 		}
+		if res.Paused, err = accountDisabled(ctx, q, userToken.ID); err != nil {
+			return res, err
+		} else if res.Paused {
+			// Nothing from here on was looked at; the first window still holds what came before the cursor.
+			at := start
+			if at.Before(conn.SyncedThrough.Time) {
+				at = conn.SyncedThrough.Time
+			}
+			if held.IsZero() || at.Before(held) {
+				held = at
+			}
+			break windows
+		}
 		activities, err := src.List(ctx, start, end)
 		// More in the window than one list holds: the same stretch again in halves, down to a day.
 		if errors.Is(err, coros.ErrTooMany) && width > minSourceWindow {
@@ -325,6 +347,13 @@ windows:
 			}
 			if int(used) >= SourceDailyFiles {
 				res.LimitReached = true
+			}
+			if res.Paused, err = accountDisabled(ctx, q, userToken.ID); err != nil {
+				return res, err
+			} else if res.Paused {
+				// Asked before every file, the calls that spend COROS's allowance: a sync running when the account is disabled stops here.
+				hold(a)
+				break windows
 			}
 			var files [][]byte
 			if !res.LimitReached {
@@ -405,6 +434,10 @@ windows:
 	}
 	if err := q.FinishSourceSync(ctx, &db.FinishSourceSyncParams{ID: conn.ID, UserID: userToken.ID, SyncedThrough: timestamptz(through), LastSyncedAt: timestamptz(now)}); err != nil {
 		return res, err
+	}
+	if res.Paused {
+		log.Printf("sources: user %d's account was disabled during a %s sync; stopped it", userToken.ID, conn.Kind)
+		return res, nil
 	}
 
 	// After the cursor is saved: COROS's figures are extra, and failing to get them shouldn't have the next sync list all this again.

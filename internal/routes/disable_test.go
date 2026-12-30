@@ -205,3 +205,32 @@ func TestDisabledAccountCantSignInThroughAProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, user.ID, a.signedIn(ada).ID)
 }
+
+func TestAProviderLinkFinishedAfterTheDisableIsRefused(t *testing.T) {
+	a := newOIDCAPI(t, true, nil)
+	grace := a.passwordUser("grace@example.com")
+
+	// Started while grace was signed in, finished at the provider after an admin disabled her.
+	a.idp.SignInAs(ada)
+	browser := a.browser("")
+	status, body := a.call(browser, grace, http.MethodPost, "/auth/identities/fake")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var started struct{ URL string }
+	require.NoError(t, json.Unmarshal(body, &started))
+	_, err := a.m.SetAccountDisabled(t.Context(), models.NewAdmins(nil), 0, grace.ID, true, time.Now())
+	require.NoError(t, err)
+	resp, err := browser.Get(started.URL)
+	require.NoError(t, err)
+	l := a.land(resp)
+	assert.Equal(t, "/account", l.route)
+	assert.Equal(t, models.ErrAccountDisabled.Error(), l.params.Get("error"))
+	assert.Empty(t, l.params.Get("linked"))
+
+	_, err = a.m.SetAccountDisabled(t.Context(), models.NewAdmins(nil), 0, grace.ID, false, time.Now())
+	require.NoError(t, err)
+	_, ids := a.identities(grace)
+	assert.Empty(t, ids, "nothing was linked")
+	assert.Equal(t, "/account", a.link(grace, ada).route)
+	_, ids = a.identities(grace)
+	assert.Len(t, ids, 1, "linking works again once she's enabled")
+}
