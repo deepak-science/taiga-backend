@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"gitea.deepak.science/deepak/taiga/internal/audit"
 	"gitea.deepak.science/deepak/taiga/internal/models"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"github.com/go-chi/chi/v5"
@@ -22,18 +22,18 @@ func mountDeviceSignIn(router chi.Router, m models.Model, tok tokens.Toker, o op
 	router.With(limitByIP(o.limits.Device)).Post("/device", startDevice(m, o))
 	router.With(limitByIP(o.limits.DeviceToken)).Post("/device/token", pollDevice(m, tok))
 	router.With(limitByIP(o.limits.Refresh)).Post("/tokens/refresh", refreshToken(m, tok))
-	router.Post("/tokens/revoke", revokeToken(m))
+	router.With(audited("sign_out")).Post("/tokens/revoke", revokeToken(m))
 }
 
 // mountDeviceApproval adds the endpoints the signed-in user's browser calls.
 func mountDeviceApproval(router chi.Router, m models.Model) {
 	router.Get("/device/{usercode}", getDeviceRequest(m))
-	router.Post("/device/approve", decideDevice(m, true))
-	router.Post("/device/deny", decideDevice(m, false))
+	router.With(audited("device_approve")).Post("/device/approve", decideDevice(m, true))
+	router.With(audited("device_deny")).Post("/device/deny", decideDevice(m, false))
 	router.Get("/sessions", getSessions(m))
-	router.Post("/sessions", postSession(m))
-	router.Delete("/sessions/{sessionid}", deleteSession(m))
-	router.Delete("/session", signOut(m))
+	router.With(audited("session_create")).Post("/sessions", postSession(m))
+	router.With(audited("session_revoke")).Delete("/sessions/{sessionid}", deleteSession(m))
+	router.With(audited("sign_out")).Delete("/session", signOut(m))
 }
 
 // decodeSmall reads a small JSON body; these endpoints take a field or two.
@@ -125,22 +125,37 @@ func pollDevice(m models.Model, tok tokens.Toker) http.HandlerFunc {
 		grant, err := m.ExchangeDeviceCode(r.Context(), req.DeviceCode, time.Now())
 		for _, known := range deviceErrors {
 			if errors.Is(err, known) {
+				auditDevicePoll(r, known)
 				oauthError(w, known.Error())
 				return
 			}
 		}
 		if err != nil {
+			audit.SignIn(r, audit.Device, "", audit.Error, 0)
 			serverError(w, err)
 			return
 		}
 		token, err := tok.EncodeUser(&tokens.UserToken{ID: grant.User.ID, Email: grant.User.Email, SessionID: grant.SessionID})
 		if err != nil {
+			audit.SignIn(r, audit.Device, "", audit.Error, grant.User.ID)
 			serverError(w, err)
 			return
 		}
 		noteSeen(r.Context(), m, grant.User.ID)
-		log.Printf("Signed a CLI in as user %d", grant.User.ID)
+		audit.SignIn(r, audit.Device, "", audit.Success, grant.User.ID)
 		writeSecretJSON(w, cliTokens{Token: token, RefreshToken: grant.RefreshToken, ExpiresIn: int(tokens.Lifetime.Seconds())})
+	}
+}
+
+// auditDevicePoll logs a poll that ended the sign-in: turned away (by the user, or a disabled account) or with a code that's spent or run out.
+// A poll still waiting is no attempt yet, and a CLI makes one every few seconds, so it writes nothing.
+func auditDevicePoll(r *http.Request, err error) {
+	switch err {
+	case models.ErrAuthorizationPending, models.ErrSlowDown:
+	case models.ErrAccessDenied:
+		audit.SignIn(r, audit.Device, "", audit.Denied, 0)
+	default:
+		audit.SignIn(r, audit.Device, "", audit.Failure, 0)
 	}
 }
 
@@ -156,19 +171,23 @@ func refreshToken(m models.Model, tok tokens.Toker) http.HandlerFunc {
 		}
 		user, err := m.RefreshCLISession(r.Context(), req.RefreshToken, time.Now())
 		if errors.Is(err, models.ErrInvalidGrant) {
+			audit.SignIn(r, audit.Refresh, "", audit.Failure, 0)
 			oauthError(w, models.ErrInvalidGrant.Error())
 			return
 		}
 		if err != nil {
+			audit.SignIn(r, audit.Refresh, "", audit.Error, 0)
 			serverError(w, err)
 			return
 		}
 		token, err := tok.EncodeUser(&tokens.UserToken{ID: user.ID, Email: user.Email, SessionID: user.SessionID, ReadOnly: user.ReadOnly})
 		if err != nil {
+			audit.SignIn(r, audit.Refresh, "", audit.Error, user.ID)
 			serverError(w, err)
 			return
 		}
 		noteSeen(r.Context(), m, user.ID)
+		audit.SignIn(r, audit.Refresh, "", audit.Success, user.ID)
 		writeSecretJSON(w, cliTokens{Token: token, RefreshToken: user.RefreshToken, ExpiresIn: int(tokens.Lifetime.Seconds())})
 	}
 }
@@ -236,9 +255,6 @@ func decideDevice(m models.Model, approve bool) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		if approve {
-			log.Printf("User %d approved a CLI sign-in", userToken.ID)
-		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -286,7 +302,7 @@ func postSession(m models.Model) http.HandlerFunc {
 			serverError(w, err)
 			return
 		}
-		log.Printf("User %d made CLI session %d on the account page (read-only: %t)", userToken.ID, made.ID, made.ReadOnly)
+		audit.Note(r.Context(), func(e *audit.Event) { e.SessionID = made.ID })
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -306,6 +322,7 @@ func deleteSession(m models.Model) http.HandlerFunc {
 			notFoundHandler(w, r)
 			return
 		}
+		audit.Note(r.Context(), func(e *audit.Event) { e.SessionID = int32(id) })
 		err = m.RevokeCLISession(r.Context(), int32(id), userToken)
 		if models.IsNotFound(err) {
 			notFoundHandler(w, r)
@@ -336,6 +353,7 @@ func signOut(m models.Model) http.HandlerFunc {
 			unauthorizedHandler(w, r)
 			return
 		}
+		audit.Note(r.Context(), func(e *audit.Event) { e.SessionID = userToken.SessionID })
 		if err := m.RevokeCLISession(r.Context(), userToken.SessionID, userToken); err != nil && !models.IsNotFound(err) {
 			serverError(w, err)
 			return

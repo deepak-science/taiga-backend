@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"gitea.deepak.science/deepak/taiga/internal/audit"
 	"gitea.deepak.science/deepak/taiga/internal/backup"
 	"gitea.deepak.science/deepak/taiga/internal/filerepo"
 	"gitea.deepak.science/deepak/taiga/internal/models"
@@ -46,6 +47,7 @@ func getExport(m models.Model, fileRepo filerepo.FileRepo) http.HandlerFunc {
 		// The router's timeout skips /export, so the request's context ends only when the client goes, which stops a read from the repo too.
 		if err := backup.Write(r.Context(), out, a, fileRepo.Fetch); err != nil {
 			log.Printf("export for user %d stopped: %v", userToken.ID, err)
+			audit.Note(r.Context(), func(e *audit.Event) { e.Outcome = audit.Error })
 			// The status is already sent, so cutting the connection is the only way left to say it failed.
 			panic(http.ErrAbortHandler)
 		}

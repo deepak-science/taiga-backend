@@ -78,6 +78,12 @@ var (
 		Help:      "Requests turned away with a 429 by a sign-in rate limit, by limit (login_ip, login_email, device, device_token, refresh, oidc_login).",
 	}, []string{"limit"})
 
+	authAttempts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace,
+		Name:      "auth_attempts_total",
+		Help:      "Sign-in attempts, by method (password, oidc, device, refresh) and outcome (success, failure, denied, error).",
+	}, []string{"method", "outcome"})
+
 	rateLimitKeys = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Name:      "rate_limit_keys",
@@ -99,7 +105,7 @@ func init() {
 	Registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, sourceTools, outbound, fileRepo, rateLimited, rateLimitKeys,
+		requests, jobs, syncs, sourceActivities, sourceFiles, tokenRefreshes, sourceTools, outbound, fileRepo, rateLimited, rateLimitKeys, authAttempts,
 		state,
 	)
 }
@@ -141,6 +147,11 @@ func method(m string) string {
 		return m
 	}
 	return "other"
+}
+
+// AuthAttempt counts a sign-in attempt; method and outcome are each one of a fixed handful (internal/audit's constants).
+func AuthAttempt(method, outcome string) {
+	authAttempts.WithLabelValues(method, outcome).Inc()
 }
 
 // RateLimited counts a request a sign-in rate limit turned away; limit is its name, one of a fixed handful.

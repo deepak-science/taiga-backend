@@ -102,7 +102,8 @@ func TestRegisterAndLoginLogsLeaveOutTheEmail(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	out := logs.String()
-	assert.Contains(t, out, "created user ")
+	assert.Contains(t, out, "audit: {")
+	assert.Contains(t, out, "register")
 	assert.NotContains(t, out, "new@example.com")
 	assert.NotContains(t, out, "password123")
 }
