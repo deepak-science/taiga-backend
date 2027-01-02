@@ -96,7 +96,7 @@ The three looks at the data behind stretches and walking breaks are in the archi
 
 ## M14 — Signing in from `taco`
 
-- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It can upload and read by default, or with `read_only` only read.
+- [x] **A token made on the account page.** `POST /auth/sessions` makes a named session without the device dance, for a cron job on a box with no one to approve it; its refresh token is shown once, and it's listed and revoked with the others (`docs/cli-sign-in.md`). It only reads by default, or with `"read_only": false` can upload too (the default flipped for item 20).
 - Open questions:
   - How long an unused session lasts: built as 90 days, started again by each refresh.
   - Whether a signed-in `taco` should be able to approve another machine's login (`taco approve WDJB-MJHT`), for setting up a second box from the first without a browser.
@@ -172,7 +172,7 @@ The design is docs/public-exposure-design.md. Phases 0–2 come before any publi
 - [ ] 17. **Quotas** (backend, M). Files and bytes per user a day, jobs queued, `POST /workouts/reprocess` at most hourly.
 - [ ] 18. **Fuzz the readers** (backend, M). Native fuzz targets for FIT, TCX and Endomondo, seeded from `testsupport`; a subprocess with rlimits only if they find memory blowups a size cap can't stop.
 - [ ] 19. **Separate keys** (backend + homelab, M). `sources.key_path` for the sealing key, and a `kid` with a second verification key, so the JWT key can rotate without reconnecting COROS or signing everyone out.
-- [ ] 20. **M14's cron token** (backend + frontend + taco, M). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, with an optional `read_only`, but upload-and-read by default and no expiry of its own (`docs/cli-sign-in.md`). Read-only by default was decided on 2026-12-25, so the backend's default flips; the expiry is still to settle before exposure.
+- [ ] 20. **M14's cron token** (backend + frontend + taco, M). Named, expiring, read-only by default, listed and revoked with the CLI sessions. The backend has a first cut ahead of 8: named, listed and revoked with the CLI sessions, read-only unless made with `"read_only": false` (decided 2026-12-25; `docs/cli-sign-in.md`), but no expiry of its own. The frontend and taco still need to follow the flipped default; the expiry is still to settle before exposure.
 - [ ] 21. **Recent sign-ins on the account page** (backend + frontend, S; item 10's audit lines are in the log only, so this needs a table).
 - [ ] 22. **Password policy for open registration** (backend, S). Minimum length on `POST /auth/register`, a taken email as 409; only if registration is ever opened.
 

@@ -227,10 +227,14 @@ func TestTokenFromTheAccountPage(t *testing.T) {
 		return made, &apiClient{t: t, srv: srv, token: fresh.Token}
 	}
 
-	reader, readOnly := signIn(`{"name":"nightly export","read_only":true}`)
-	assert.True(t, reader.ReadOnly)
-	writer, uploader := signIn(`{"name":"uploader"}`)
-	assert.False(t, writer.ReadOnly)
+	reader, readOnly := signIn(`{"name":"nightly export"}`)
+	assert.True(t, reader.ReadOnly, "read-only unless asked otherwise")
+	explicit, _ := signIn(`{"name":"report","read_only":true}`)
+	assert.True(t, explicit.ReadOnly)
+	nulled, _ := signIn(`{"name":"report","read_only":null}`)
+	assert.True(t, nulled.ReadOnly, "null is the default too")
+	writer, uploader := signIn(`{"name":"uploader","read_only":false}`)
+	assert.False(t, writer.ReadOnly, "a token that can write only when asked for")
 
 	t.Run("a read-only token reads and nothing else", func(t *testing.T) {
 		status, _ := readOnly.get("/workouts")
@@ -257,7 +261,7 @@ func TestTokenFromTheAccountPage(t *testing.T) {
 		assert.NotContains(t, string(body), writer.RefreshToken)
 		var sessions []models.CLISession
 		require.NoError(t, json.Unmarshal(body, &sessions))
-		require.Len(t, sessions, 2)
+		require.Len(t, sessions, 4)
 		status, body = bob.get("/auth/sessions")
 		require.Equal(t, http.StatusOK, status)
 		assert.JSONEq(t, `[]`, string(body))
