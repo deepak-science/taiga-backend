@@ -107,7 +107,7 @@ func getBestSegmentsFunc(m models.Model) http.HandlerFunc {
 			return
 		}
 
-		window, err := parseWindow(r.URL.Query())
+		window, err := parseConditionsWindow(r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

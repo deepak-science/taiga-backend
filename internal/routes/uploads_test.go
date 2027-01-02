@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -503,6 +504,26 @@ func TestWorkoutWeather(t *testing.T) {
 	assert.InDelta(t, (*found.Start.TemperatureC+*found.End.TemperatureC)/2, *listed[0].Weather.TemperatureC, 1e-9)
 	assert.NotNil(t, listed[0].Weather.WindSpeedMPS)
 	assert.Contains(t, string(body), `"wind_direction_deg"`)
+
+	// The list, best efforts and routes filter on that same summary, in its units.
+	mean := *listed[0].Weather.TemperatureC
+	above := strconv.FormatFloat(mean-1, 'f', -1, 64)
+	for path, want := range map[string]int{
+		"/workouts?min_temperature_c=" + above:         1,
+		"/workouts?max_temperature_c=" + above:         0,
+		"/segments/1k/best?min_temperature_c=" + above: 1,
+		"/segments/1k/best?max_temperature_c=" + above: 0,
+	} {
+		status, body := alice.get(path)
+		require.Equal(t, http.StatusOK, status, string(body))
+		var got []json.RawMessage
+		require.NoError(t, json.Unmarshal(body, &got))
+		assert.Len(t, got, want, path)
+	}
+	// Bob has no weather, so his filtered list is empty whatever alice's is.
+	status, body = bob.get("/workouts?min_temperature_c=" + above)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `[]`, string(body))
 
 	status, _ = bob.get(path)
 	assert.Equal(t, http.StatusNotFound, status)

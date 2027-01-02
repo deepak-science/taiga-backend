@@ -15,8 +15,10 @@ import (
 )
 
 // Window limits a listing to workouts starting in [From, To); a zero end is open.
+// Weather narrows it further by conditions where a listing honours it: Workouts, BestSegments, Routes and Route do; the rest ignore it, and their handlers never set it.
 type Window struct {
 	From, To time.Time
+	Weather  WeatherFilter
 }
 
 // Far-off bounds stand in for an open end, so one query serves both; UTC because SQLite compares timestamps as text.
@@ -53,22 +55,51 @@ func (m *storeModel) Workouts(ctx context.Context, query WorkoutQuery, userToken
 		return nil, err
 	}
 	from, to := query.bounds()
-	limit := query.Limit
+	limit, offset := query.Limit, query.Offset
 	if limit == 0 {
 		limit = math.MaxInt32
+	}
+	keep, err := weatherKeeps(ctx, querier, userToken.ID, query.Window)
+	if err != nil {
+		return nil, err
+	}
+	// Filtered by weather, the page is cut in Go from the whole window.
+	if keep != nil {
+		limit, offset = math.MaxInt32, 0
 	}
 	workouts, err := querier.ListWorkoutsByUserInWindow(ctx, &db.ListWorkoutsByUserInWindowParams{
 		UserID:     userToken.ID,
 		WindowFrom: from,
 		WindowTo:   to,
 		PageLimit:  limit,
-		PageOffset: query.Offset,
+		PageOffset: offset,
 	})
 	if err != nil {
 		log.Printf("Could not get workouts: %v", err)
 		return nil, err
 	}
-	return workouts, nil
+	if keep == nil {
+		return workouts, nil
+	}
+	kept := make([]*Workout, 0, len(keep))
+	for _, w := range workouts {
+		if keep[w.ID] {
+			kept = append(kept, w)
+		}
+	}
+	return page(kept, query.Limit, query.Offset), nil
+}
+
+// page is all's [offset, offset+limit), as OFFSET and LIMIT would give it; a zero limit is the rest.
+func page[T any](all []T, limit, offset int32) []T {
+	if int(offset) >= len(all) {
+		return all[:0]
+	}
+	all = all[offset:]
+	if limit > 0 && int(limit) < len(all) {
+		all = all[:limit]
+	}
+	return all
 }
 
 // LongestWorkout is the workout that went farthest, or lasted longest, of one sport's counted workouts in a window.

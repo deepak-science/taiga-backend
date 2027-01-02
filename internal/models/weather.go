@@ -13,6 +13,7 @@ import (
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
 	"gitea.deepak.science/deepak/taiga/internal/weather"
 	"gitea.deepak.science/deepak/taiga/internal/workouts"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const JobFetchWeather = "fetch_weather"
@@ -239,23 +240,35 @@ func (m *storeModel) WeatherSummaries(ctx context.Context, listed []*Workout, us
 	if err != nil {
 		return nil, err
 	}
-	rows, err := querier.ListWorkoutWeatherInWindow(ctx, &db.ListWorkoutWeatherInWindowParams{
-		UserID:     userToken.ID,
-		WindowFrom: timestamptz(from),
-		WindowTo:   timestamptz(to),
+	all, err := bestSummaries(ctx, querier, userToken.ID, timestamptz(from), timestamptz(to))
+	if err != nil {
+		return nil, err
+	}
+	for id, s := range all {
+		if wanted[id] {
+			summaries[id] = s
+		}
+	}
+	return summaries, nil
+}
+
+// bestSummaries summarises the best source's reading for each of the user's workouts starting in [from, to], keyed by workout id.
+func bestSummaries(ctx context.Context, q db.Querier, userID int32, from, to pgtype.Timestamptz) (map[int32]*WeatherSummary, error) {
+	rows, err := q.ListWorkoutWeatherInWindow(ctx, &db.ListWorkoutWeatherInWindowParams{
+		UserID:     userID,
+		WindowFrom: from,
+		WindowTo:   to,
 	})
 	if err != nil {
 		return nil, err
 	}
 	best := map[int32]*db.ListWorkoutWeatherInWindowRow{}
 	for _, row := range rows {
-		if !wanted[row.WorkoutID] {
-			continue
-		}
 		if held, ok := best[row.WorkoutID]; !ok || weather.Rank(row.Source) < weather.Rank(held.Source) {
 			best[row.WorkoutID] = row
 		}
 	}
+	summaries := make(map[int32]*WeatherSummary, len(best))
 	for id, row := range best {
 		summaries[id] = summarizeWeather(
 			weather.Conditions{TemperatureC: row.StartTemperatureC, WindSpeedMPS: row.StartWindSpeedMps, WindDirectionDeg: row.StartWindDirectionDeg},
@@ -263,6 +276,53 @@ func (m *storeModel) WeatherSummaries(ctx context.Context, listed []*Workout, us
 		)
 	}
 	return summaries, nil
+}
+
+// WeatherFilter keeps the workouts whose weather, as the list's summary gives it (WeatherSummary), is in range: each bound is optional, a minimum inclusive and a maximum exclusive, like a Window's ends, so bands tile.
+// A workout no source has answered for never passes a filter that sets a bound.
+type WeatherFilter struct {
+	MinTemperatureC, MaxTemperatureC *float64
+	MinWindSpeedMPS, MaxWindSpeedMPS *float64
+}
+
+// IsZero is whether the filter sets no bound, and so keeps everything.
+func (f WeatherFilter) IsZero() bool {
+	return f == WeatherFilter{}
+}
+
+// Matches is whether a workout with this summary passes; nil, no weather, passes only a filter with no bounds.
+func (f WeatherFilter) Matches(s *WeatherSummary) bool {
+	if f.IsZero() {
+		return true
+	}
+	if s == nil {
+		return false
+	}
+	return inRange(s.TemperatureC, f.MinTemperatureC, f.MaxTemperatureC) && inRange(s.WindSpeedMPS, f.MinWindSpeedMPS, f.MaxWindSpeedMPS)
+}
+
+func inRange(v float64, lo, hi *float64) bool {
+	return (lo == nil || v >= *lo) && (hi == nil || v < *hi)
+}
+
+// weatherKeeps gives the ids of the window's workouts that pass its weather filter, or nil, keeping everything, when it sets none.
+// The filter is applied in Go, over one read of the window's readings, so the best source is picked by weather.Rank in one place.
+func weatherKeeps(ctx context.Context, q db.Querier, userID int32, window Window) (map[int32]bool, error) {
+	if window.Weather.IsZero() {
+		return nil, nil
+	}
+	from, to := window.bounds()
+	summaries, err := bestSummaries(ctx, q, userID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[int32]bool{}
+	for id, s := range summaries {
+		if window.Weather.Matches(s) {
+			keep[id] = true
+		}
+	}
+	return keep, nil
 }
 
 // calmWind is the mean wind, in m/s, below which its direction says nothing.

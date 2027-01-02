@@ -45,7 +45,7 @@ func getRoutesFunc(m models.Model) http.HandlerFunc {
 			unauthorizedHandler(w, r)
 			return
 		}
-		window, err := parseWindow(r.URL.Query())
+		window, err := parseConditionsWindow(r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -76,7 +76,7 @@ func getRouteFunc(m models.Model) http.HandlerFunc {
 			notFoundHandler(w, r)
 			return
 		}
-		window, err := parseWindow(r.URL.Query())
+		window, err := parseConditionsWindow(r.URL.Query())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

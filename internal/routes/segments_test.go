@@ -371,6 +371,16 @@ func TestTimeWindowParams(t *testing.T) {
 		"/segments/yearly-bests?tz=nowhere",
 		"/routes?from=nope",
 		"/routes/1?to=nope",
+		"/workouts?min_temperature_c=warm",
+		"/workouts?max_temperature_c=NaN",
+		"/workouts?min_temperature_c=Inf",
+		"/workouts?min_temperature_c=77&max_temperature_c=200",
+		"/workouts?min_temperature_c=20&max_temperature_c=20",
+		"/workouts?min_wind_speed_mps=-1",
+		"/workouts?min_wind_speed_mps=5&max_wind_speed_mps=2",
+		"/segments/1k/best?max_temperature_c=x",
+		"/routes?min_temperature_c=x",
+		"/routes/1?max_wind_speed_mps=x",
 	} {
 		status, _ := alice.get(bad)
 		assert.Equal(t, http.StatusBadRequest, status, bad)
