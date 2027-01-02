@@ -71,7 +71,7 @@ A cron job on a box with no one to approve a code gets its session from the acco
 
 ```sh
 curl -X POST https://taiga.example.com/api/auth/sessions -H "Authorization: Bearer $TOKEN" \
-  -d '{"name":"nightly export","read_only":true}'
+  -d '{"name":"nightly export"}'
 ```
 
 `201` with the session as `GET /auth/sessions` lists it, plus `refresh_token`:
@@ -83,7 +83,7 @@ curl -X POST https://taiga.example.com/api/auth/sessions -H "Authorization: Bear
 - `name` is required, at most 64 characters after trimming; `400` otherwise.
 - The refresh token is in this answer and nowhere else: it's stored as a SHA-256 hash like any session's. Put it on the box, and have the job buy its access token with `POST /auth/tokens/refresh` as in step 5.
 - It lasts as any session does, 90 days unused, so a job that runs more often than that keeps it for good. Revoke it with `DELETE /auth/sessions/{id}`.
-- `read_only` defaults to `false`: the token can do whatever the user can, uploads included. With `true`, the access tokens it buys carry a `read_only` claim, and the API answers `403` to anything they send but `GET`, `HEAD` and `OPTIONS`, so the job can read and export but not upload, delete, or make itself a token that can.
+- `read_only` defaults to `true` (left out or `null`): the access tokens it buys carry a `read_only` claim, and the API answers `403` to anything they send but `GET`, `HEAD` and `OPTIONS`, so the job can read and export but not upload, delete, or make itself a token that can. A token that can write is the exception: ask for it with `"read_only": false`, and it can do whatever the user can, uploads included. Until 2026-12-25's decision the default was `false`; a session made before keeps what it was made with.
 
 ## Sessions
 

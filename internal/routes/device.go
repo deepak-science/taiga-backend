@@ -276,8 +276,9 @@ func getSessions(m models.Model) http.HandlerFunc {
 }
 
 type postSessionRequest struct {
-	Name     string `json:"name"`
-	ReadOnly bool   `json:"read_only"`
+	Name string `json:"name"`
+	// ReadOnly is true unless the request says false: a token that can write is the exception the user asks for.
+	ReadOnly *bool `json:"read_only"`
 }
 
 // postSession makes a token on the account page: a session with no device flow, for a cron job on a box with no one to approve a code.
@@ -293,7 +294,8 @@ func postSession(m models.Model) http.HandlerFunc {
 		if !decodeSmall(w, r, &req) {
 			return
 		}
-		made, err := m.CreateCLIToken(r.Context(), req.Name, req.ReadOnly, time.Now(), userToken)
+		readOnly := req.ReadOnly == nil || *req.ReadOnly
+		made, err := m.CreateCLIToken(r.Context(), req.Name, readOnly, time.Now(), userToken)
 		if errors.Is(err, models.ErrTokenName) {
 			badRequestError(w, err)
 			return
