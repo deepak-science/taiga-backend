@@ -79,3 +79,24 @@ How far to trust it: against stations, ERA5's temperature was typically within 1
 `wind_direction_deg` is the direction of the mean of the two wind vectors, so a wind from 350° then 10° reads as about north, not south; it is null when the two cancel (under 0.05 m/s of mean wind, as when it swung right round or there was none).
 `weather` is null for a workout no source has answered for.
 It is read for the whole page in one query, by the user and the span of the page's start times.
+
+## Filtering by it
+
+`GET /workouts`, `GET /segments/{name}/best`, `GET /routes` and `GET /routes/{id}` take the conditions as well as the window, on that same summary, so what a filter keeps is what the list's weather column shows:
+
+| Parameter | Keeps workouts whose |
+| --- | --- |
+| `min_temperature_c` | mean temperature is at or above it |
+| `max_temperature_c` | mean temperature is below it |
+| `min_wind_speed_mps` | mean wind speed is at or above it |
+| `max_wind_speed_mps` | mean wind speed is below it |
+
+Each is optional, and they combine with each other and with `from` and `to`. A minimum counts and a maximum doesn't, as `from` and `to` do, so `max_temperature_c=10` and `min_temperature_c=10` split the runs between them.
+The best 5k above 25°C is `GET /segments/5k/best?min_temperature_c=25`; a route on cold days is `GET /routes/{id}?max_temperature_c=5`, whose figures and `workouts` are then over those runs alone, as they are over a window's.
+A workout no source has answered for is left out by any of them, since nothing says what the weather was.
+
+The units are the summary's: °C and m/s, as everything weather gives, though distances are in miles. A client showing Fahrenheit or mph converts the bound before it asks.
+Each is a number no further than 100 from zero (wind speed from 0), and a maximum must be above its minimum; anything else is `400`.
+`limit` and `offset` count the workouts that pass, not those before filtering.
+
+The filter is worked out in the server from one read of the window's readings, as the list's summaries are, so the best source is picked in one place (`weather.Rank`) and needs no index of its own.

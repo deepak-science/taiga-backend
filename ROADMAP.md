@@ -106,12 +106,12 @@ The three looks at the data behind stretches and walking breaks are in the archi
 The backend half is built (`docs/weather.md`); the archive has how the sources compared against weather stations.
 
 - [ ] **Using it**, which is the point:
-  - Filter and group by conditions: best 5k above 25°C, this route on cold days.
+  - Filter and group by conditions: best 5k above 25°C, this route on cold days. Filtering is in the backend: `?min_temperature_c=`, `?max_temperature_c=`, `?min_wind_speed_mps=` and `?max_wind_speed_mps=` on `GET /workouts`, `GET /segments/{name}/best`, `GET /routes` and `GET /routes/{id}`, over the list's weather summary (`docs/weather.md`, "Filtering by it"). Left: the frontend's controls (in the viewer's units, converted to °C and m/s), `taco` flags, and grouping (totals or bests by temperature band), which the filter can build band by band until a grouped endpoint is worth having.
   - Headwind and tailwind along the track: the wind against each piece of the run's heading, which matters for an out-and-back and for a stretch run one way.
   - A temperature-adjusted pace, so a summer run and a winter one can be compared. There are published adjustments by dew point; whether one fits these runs is something the data can answer first (pace against dew point on the same route, walking taken out).
 - Open questions:
   - Whether the dew point can be trusted on hot afternoons in dry country, where the second look found ERA5 far too humid. That is where a heat adjustment would lean on it.
-  - Where the units live: the API speaks miles today, so Fahrenheit and mph would match, but the stored values should be metric.
+  - Where the units live: the API speaks miles today, so Fahrenheit and mph would match, but the stored values should be metric. The weather endpoints and their filters are metric, named with their units (`temperature_c`, `wind_speed_mps`), and a client converts.
 
 ## M16 — More from each workout
 

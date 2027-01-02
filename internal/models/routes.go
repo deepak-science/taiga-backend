@@ -52,14 +52,14 @@ type RouteDetail struct {
 }
 
 // summarize takes the sport and distance from the representative run, wherever it falls, and the figures from the runs starting in the window.
-func summarize(route *db.Route, runs []*Workout, window Window) *RouteSummary {
+func summarize(route *db.Route, runs []*Workout, keep runFilter) *RouteSummary {
 	s := &RouteSummary{ID: route.ID, Name: route.Name, RepresentativeWorkoutID: route.RepresentativeWorkoutID}
 	for _, w := range runs {
 		if s.RepresentativeWorkoutID != nil && w.ID == *s.RepresentativeWorkoutID {
 			s.DistanceMiles = w.DistanceMiles
 			s.Sport = w.Sport
 		}
-		if !window.Contains(w.StartTime.Time) {
+		if !keep.passes(w) {
 			continue
 		}
 		s.RunCount++
@@ -71,6 +71,22 @@ func summarize(route *db.Route, runs []*Workout, window Window) *RouteSummary {
 		}
 	}
 	return s
+}
+
+// runFilter picks the runs a route's figures are over: those starting in the window whose weather passes its filter.
+type runFilter struct {
+	window Window
+	// weather holds the ids that pass the window's weather filter; nil when it sets none.
+	weather map[int32]bool
+}
+
+func resolveRunFilter(ctx context.Context, q db.Querier, userID int32, window Window) (runFilter, error) {
+	keep, err := weatherKeeps(ctx, q, userID, window)
+	return runFilter{window: window, weather: keep}, err
+}
+
+func (f runFilter) passes(w *Workout) bool {
+	return f.window.Contains(w.StartTime.Time) && (f.weather == nil || f.weather[w.ID])
 }
 
 // routeRuns groups the user's routed workouts by route, each newest first.
@@ -111,9 +127,13 @@ func (m *storeModel) Routes(ctx context.Context, window Window, userToken *token
 	if err != nil {
 		return nil, err
 	}
+	keep, err := resolveRunFilter(ctx, q, userToken.ID, window)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*RouteSummary, 0, len(routes))
 	for _, r := range routes {
-		s := summarize(r, runs[r.ID], window)
+		s := summarize(r, runs[r.ID], keep)
 		if s.RunCount == 0 && window != (Window{}) {
 			continue
 		}
@@ -138,14 +158,18 @@ func (m *storeModel) Route(ctx context.Context, id int32, window Window, userTok
 	if err != nil {
 		return nil, err
 	}
+	keep, err := resolveRunFilter(ctx, q, userToken.ID, window)
+	if err != nil {
+		return nil, err
+	}
 	detail := &RouteDetail{
-		RouteSummary: *summarize(route, runs[id], window), Workouts: []*Workout{}, Track: [][2]float64{},
+		RouteSummary: *summarize(route, runs[id], keep), Workouts: []*Workout{}, Track: [][2]float64{},
 		MovedWorkoutIDs: []int32{}, MergedWorkoutIDs: []int32{}, LinkedRoutes: []*RouteSummary{},
 	}
 	onRoute := make(map[int32]bool, len(runs[id]))
 	for _, w := range runs[id] {
 		onRoute[w.ID] = true
-		if window.Contains(w.StartTime.Time) {
+		if keep.passes(w) {
 			detail.Workouts = append(detail.Workouts, w)
 		}
 	}
@@ -176,7 +200,7 @@ func (m *storeModel) Route(ctx context.Context, id int32, window Window, userTok
 		if err != nil {
 			return nil, err
 		}
-		detail.LinkedRoutes = append(detail.LinkedRoutes, summarize(other, runs[l], window))
+		detail.LinkedRoutes = append(detail.LinkedRoutes, summarize(other, runs[l], keep))
 	}
 	slices.SortStableFunc(detail.LinkedRoutes, func(a, b *RouteSummary) int { return cmp.Compare(b.RunCount, a.RunCount) })
 	if route.RepresentativeWorkoutID != nil {
@@ -209,7 +233,7 @@ func (m *storeModel) RenameRoute(ctx context.Context, id int32, name *string, us
 	if err != nil {
 		return nil, err
 	}
-	return summarize(route, runs[id], Window{}), nil
+	return summarize(route, runs[id], runFilter{}), nil
 }
 
 // WorkoutRoute is the route the workout is on; ErrNoRoute if none, not-found if the workout isn't the user's.

@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"log"
+	"math"
 
 	"gitea.deepak.science/deepak/taiga/internal/db"
 	"gitea.deepak.science/deepak/taiga/internal/tokens"
@@ -47,19 +48,37 @@ func (m *storeModel) BestSegments(ctx context.Context, name, sport string, limit
 		return nil, err
 	}
 	from, to := window.bounds()
+	keep, err := weatherKeeps(ctx, querier, userToken.ID, window)
+	if err != nil {
+		return nil, err
+	}
+	asked := limit
+	// Filtered by weather, the best of the whole window are read and the top cut in Go.
+	if keep != nil {
+		asked = math.MaxInt32
+	}
 	efforts, err := querier.ListBestSegmentsByName(ctx, &db.ListBestSegmentsByNameParams{
 		WindowFrom: from,
 		WindowTo:   to,
 		UserID:     userToken.ID,
 		Name:       name,
-		PageLimit:  limit,
+		PageLimit:  asked,
 		Sport:      sport,
 	})
 	if err != nil {
 		log.Printf("Could not list best %s segments: %v", name, err)
 		return nil, err
 	}
-	return efforts, nil
+	if keep == nil {
+		return efforts, nil
+	}
+	kept := make([]*SegmentEffort, 0, limit)
+	for _, e := range efforts {
+		if keep[e.WorkoutID] {
+			kept = append(kept, e)
+		}
+	}
+	return page(kept, limit, 0), nil
 }
 
 func (m *storeModel) CompareWorkouts(ctx context.Context, workoutIDs []int32, userToken *tokens.UserToken) ([]*WorkoutComparison, error) {
